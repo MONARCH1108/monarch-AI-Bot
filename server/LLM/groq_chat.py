@@ -93,7 +93,8 @@ def groq_chat(model: str, message: str, history: list = None):
     except APIStatusError as e:
         return {
             "success": False,
-            "error": f"Groq API error: {e.status_code}"
+            "error": f"Groq API error: {e.status_code}",
+            "details": str(e)
         }
     except Exception:
         return {
