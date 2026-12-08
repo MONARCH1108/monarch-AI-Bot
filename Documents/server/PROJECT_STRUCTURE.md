@@ -7,9 +7,9 @@
 | Field | Details |
 |---|---|
 | **Project Name** | Monarch AI Bot (Server) |
-| **Project Purpose** | A containerized, production-ready backend REST API chatbot deployed on Render. Features dual-layer authentication (HTTP Basic Auth issuing single-active JWT tokens alongside guest user 24-hour expiration), persistent conversations and messages in PostgreSQL (Neon), and LLM completions via Groq API. |
-| **Main Technologies** | Python 3.14, FastAPI, Uvicorn, Groq SDK, PostgreSQL (Neon), psycopg 3, PyJWT, Pydantic, python-dotenv, uv, Docker, Render |
-| **High-Level Architecture** | Dockerized backend REST API hosted on Render. Inbound requests to protected endpoints require Bearer JWT authentication verified against an active database token record (`api_active_token`). In addition, end-user guest accounts are managed with 24-hour validity windows. Business logic is organized into `APIAuth/`, `auth/`, `chat/`, `chat_Management/`, and `LLM/` modules. Data persistence is managed via Neon PostgreSQL, and AI inference is powered by Groq. |
+| **Project Purpose** | A containerized backend REST API chatbot service. Features dual-layer authentication (HTTP Basic Auth issuing single-active JWT tokens alongside guest user 24-hour expiration), persistent conversations and messages in PostgreSQL (Neon), configured model filtering, and LLM completions via Groq API. |
+| **Main Technologies** | Python 3.14, FastAPI, Uvicorn, Groq SDK, PostgreSQL (Neon), psycopg 3, PyJWT, Pydantic, python-dotenv, uv, Docker |
+| **High-Level Architecture** | Dockerized FastAPI REST API (`server/main.py`) exposing health, token issuance, model catalog, guest user auth, chat completion, and thread management endpoints. Protected routes enforce Bearer JWT validation against the singleton `api_active_token` record (`id = 1`) in PostgreSQL. Business logic is modularized across `APIAuth/`, `auth/`, `chat/`, `chat_Management/`, and `LLM/`, with a standalone model diagnostic utility (`test_groq_models.py`). |
 
 ---
 
@@ -19,229 +19,194 @@
 server/
 ├── APIAuth/
 │   ├── basic_auth.py
-│   │   └── verify_basic_auth() — Verifies HTTP Basic Auth credentials against configured environment variables using secure constant-time comparison.
+│   │   └── verify_basic_auth() — Validates HTTP Basic Auth credentials against API_AUTH_USERNAME and API_AUTH_PASSWORD using hmac.compare_digest.
 │   ├── generate_jwt.py
-│   │   └── generate_jwt() — Generates a signed HS256 JWT access token containing a unique UUID identifier (jti) and issue timestamp.
+│   │   └── generate_jwt() — Generates a signed HS256 JWT access token with unique jti (UUID v4) and iat claims (no expiration claim).
 │   ├── token_database.py
-│   │   ├── store_active_token() — Inserts or updates the single active JWT identifier in the api_active_token database table.
-│   │   └── verify_active_token() — Checks whether a supplied JWT identifier matches the active token record in the database.
+│   │   ├── store_active_token() — Upserts the single active JWT jti at id = 1 in api_active_token.
+│   │   └── verify_active_token() — Verifies whether a supplied jti matches the active record (id = 1) in api_active_token.
 │   └── verify_jwt.py
-│       └── verify_jwt() — Decodes and verifies the signature, algorithm, payload, and active database status of a JWT access token.
+│       └── verify_jwt() — Decodes and verifies JWT signature, HS256 algorithm, required jti/iat claims, and active database status.
 │
 ├── auth/
 │   ├── database.py
-│   │   └── get_db_connection() — Establishes and returns a connection to Neon PostgreSQL using DATABASE_URL.
+│   │   └── get_db_connection() — Opens and returns a psycopg PostgreSQL connection using DATABASE_URL.
 │   ├── login.py
-│   │   └── login() — Authenticates a user by matching username and UUID, enforcing a 24-hour validity window.
+│   │   └── login() — Authenticates a guest user by username and user_uuid, enforcing the 24-hour validity window from created_at.
 │   └── signup.py
-│       └── signup() — Validates username, generates a UUID v4, and inserts a new guest user into the database.
+│       └── signup() — Validates username (1–50 chars, trimmed), generates a UUID v4, and inserts a new guest user into users.
 │
 ├── chat/
 │   ├── chat_service.py
-│   │   └── chat_service() — Orchestrates the full chat flow: validates user, checks eligibility, manages conversation, retrieves history, calls LLM, saves message, and returns the response.
+│   │   └── chat_service() — Orchestrates chat execution: validates inputs, checks 24-hour user eligibility, verifies or creates conversation, fetches history, invokes groq_chat(), persists exchange, and returns response.
 │   ├── create_chat.py
-│   │   └── create_chat() — Inserts a new conversation into the conversations table and returns its metadata.
+│   │   └── create_chat() — Inserts a new conversation row into conversations and returns its metadata.
 │   ├── get_history.py
-│   │   └── get_chat_history() — Retrieves all messages for a specific conversation ordered chronologically.
+│   │   └── get_chat_history() — Queries messages for a given user_uuid and chat_id ordered chronologically (created_at ASC).
 │   └── save_message.py
-│       └── save_message() — Persists a question-answer pair to the messages table and updates the conversation timestamp.
+│       └── save_message() — Inserts a question-answer pair into messages and updates conversations.updated_at to NOW().
 │
 ├── chat_Management/
 │   ├── chat_history.py
-│   │   └── chat_history() — Validates UUID formats and delegates to get_chat_history to retrieve conversation messages.
+│   │   └── chat_history() — Validates user_uuid and chat_id UUID formats and delegates to get_chat_history().
 │   └── get_all_chats.py
-│       └── get_all_chats() — Retrieves all conversations belonging to a user ordered by most recently updated.
+│       └── get_all_chats() — Validates user_uuid and queries all user threads from conversations ordered by updated_at DESC.
 │
 ├── LLM/
 │   ├── groq_chat.py
-│   │   └── groq_chat() — Builds a messages array from history and system prompt, calls Groq chat completions, and returns the generated response with token usage.
+│   │   └── groq_chat() — Constructs system, history, and user messages, calls Groq chat.completions.create(), and returns reply and token usage.
 │   ├── groq_connection.py
-│   │   ├── format_created_date() — Converts a Unix timestamp into a human-readable UTC date string.
-│   │   └── get_available_models() — Fetches all active models from the Groq API and returns their metadata.
+│   │   ├── format_created_date() — Formats a Unix timestamp into a UTC date string ("%d %B %Y").
+│   │   └── get_available_models() — Fetches active models from Groq API and filters them against the comma-separated GROQ_CHAT_MODELS environment variable.
 │   └── prompt.py
-│       └── SYSTEM_PROMPT — System prompt constant defining persona, conciseness, and behavior guidelines.
+│       └── SYSTEM_PROMPT — System prompt string defining Monarch AI's persona, accuracy rules, and token-efficiency instructions.
 │
-├── .dockerignore
-├── .env
-├── .gitignore
-├── .python-version
-├── Dockerfile
+├── .dockerignore — Excludes .env, caches, virtual environments, and build artifacts from Docker image builds.
+├── .env — Local environment configuration (ignored by git and Docker).
+├── .gitignore — Git exclusions for .venv/, .env, caches, and /Documents/PROMPT.md.
+├── .python-version — Pins Python runtime version to 3.14.
+├── Dockerfile — Builds python:3.14-slim image with uv, installs locked dependencies, and runs uvicorn on port 8000.
 ├── main.py
-│   ├── health_check() — GET /health handler; reports server operational status.
-│   ├── require_basic_auth() — FastAPI dependency; extracts and validates HTTP Basic Auth credentials.
-│   ├── require_jwt() — FastAPI dependency; extracts, validates, and checks active database status of Bearer JWT credentials.
-│   ├── create_access_token() — POST /token handler; authenticates via Basic Auth and generates a new active JWT access token.
-│   ├── available_models() — GET /models handler; retrieves all available Groq LLM models (requires JWT).
-│   ├── user_signup() — POST /signup handler; registers a new guest user (requires JWT).
-│   ├── user_login() — POST /login handler; authenticates a user with username and UUID (requires JWT).
-│   ├── user_chat() — POST /chat handler; sends a message and returns the LLM response (requires JWT).
-│   ├── user_chat_history() — POST /chat/history handler; retrieves message history for a conversation (requires JWT).
-│   └── user_all_chats() — POST /chats handler; retrieves all conversations for a user (requires JWT).
-├── pyproject.toml
-└── uv.lock
+│   ├── health_check() — GET /health handler; returns operational status JSON.
+│   ├── require_basic_auth() — FastAPI dependency; validates HTTP Basic Auth credentials via verify_basic_auth().
+│   ├── require_jwt() — FastAPI dependency; validates Bearer JWT via verify_jwt() and yields decoded payload.
+│   ├── create_access_token() — POST /token handler; issues a new HS256 JWT and persists its jti in api_active_token.
+│   ├── available_models() — GET /models handler; returns configured active Groq models via get_available_models() (requires JWT).
+│   ├── user_signup() — POST /signup handler; registers a new guest user via signup() (requires JWT).
+│   ├── user_login() — POST /login handler; authenticates a guest user via login() (requires JWT).
+│   ├── user_chat() — POST /chat handler; executes chat_service() and returns assistant reply and usage (requires JWT).
+│   ├── user_chat_history() — POST /chat/history handler; retrieves conversation messages via chat_history() (requires JWT).
+│   └── user_all_chats() — POST /chats handler; lists user conversations via get_all_chats() (requires JWT).
+├── pyproject.toml — Project metadata and dependency declarations for monarch-ai-bot.
+├── test_groq_models.py
+│   ├── format_created_date() — Formats a Unix timestamp into a UTC date string ("%d %B %Y").
+│   └── test_groq_models() — Standalone CLI diagnostic script that tests active Groq models with a minimal completion to identify working model IDs for GROQ_CHAT_MODELS.
+└── uv.lock — Pinned Python dependency lockfile managed by uv.
 ```
 
 ---
 
 ## C. Dependency Overview
 
-### Backend Dependencies (from `pyproject.toml`)
+### Backend Dependencies (from `server/pyproject.toml`)
 
-| Package | Version | Purpose |
+| Package | Version Constraint | Purpose |
 |---|---|---|
-| `fastapi` | ≥ 0.162.0 | High-performance web framework for building the REST API, dependencies, and OpenAPI documentation |
-| `uvicorn` | ≥ 0.54.0 | ASGI web server used to run the FastAPI application |
-| `groq` | ≥ 1.7.0 | Official Groq SDK for LLM chat completions and dynamic model catalog discovery |
-| `psycopg[binary]` | ≥ 3.3.8 | PostgreSQL database adapter (psycopg 3) for relational data persistence |
-| `pyjwt` | ≥ 2.15.1 | JSON Web Token encoding, decoding, signature verification, and payload claims validation |
-| `dotenv` | ≥ 0.9.9 | Loads environment variables from `.env` file |
-| `pydantic` | (bundled with FastAPI) | Request validation, payload schema definition, and serialization |
+| `dotenv` | `>=0.9.9` | Loads environment variables from `.env` via `load_dotenv()` |
+| `fastapi` | `>=0.162.0` | REST API framework, Pydantic request models (`BaseModel`), CORS middleware, and HTTP security dependencies |
+| `groq` | `>=1.7.0` | Official Groq SDK for model catalog queries (`models.list()`) and chat completions (`chat.completions.create()`) |
+| `psycopg[binary]` | `>=3.3.8` | PostgreSQL database driver (`psycopg` 3) executing raw parameterized SQL queries |
+| `pyjwt` | `>=2.15.1` | HS256 JWT encoding, signature verification, and claim validation (`jwt`) |
+| `uvicorn` | `>=0.54.0` | ASGI server running `main:app` on host `0.0.0.0`, port `8000` |
 
-### Database
+### Runtime & Packaging
 
-| Service | Purpose |
+| Tool / Service | Details |
 |---|---|
-| Neon PostgreSQL | Serverless cloud-hosted PostgreSQL database for storing user accounts, active JWT metadata, conversations, and message history |
-
-### External Services and APIs
-
-| Service | Purpose |
-|---|---|
-| Groq API | High-throughput cloud LLM inference platform for model catalog queries and chat completions |
-| Render | Cloud platform hosting the containerized Docker web service with automatic deployment and TLS termination |
-
-### Development and Deployment Tools
-
-| Tool | Purpose |
-|---|---|
-| `uv` | Fast Python package and project manager; manages dependencies and generates `uv.lock` |
-| `Docker` | Multi-stage slim container packaging (`python:3.14-slim`) running Uvicorn on port 8000 |
-
-### Frontend Dependencies
-
-The frontend application is maintained independently in the `client/` workspace; there are no frontend dependencies within the server package.
+| **Python** | `>=3.14` (pinned in `.python-version` and `python:3.14-slim` base image in `Dockerfile`) |
+| **uv** | Package manager (`ghcr.io/astral-sh/uv:latest`) used in `Dockerfile` (`uv sync --frozen --no-install-project`) |
+| **PostgreSQL (Neon)** | Cloud PostgreSQL database connected via `DATABASE_URL` |
+| **Groq API** | External LLM inference and model listing API authenticated via `GROQ_API_KEY` |
 
 ---
 
 ## D. Database Structure
 
-The database schema is inferred from SQL queries executed across the codebase on **Neon PostgreSQL**.
+No ORM or migration scripts exist in `server/`. Database tables and constraints are inferred from the parameterized SQL queries across the backend modules:
 
 ### Table: `api_active_token`
 
-Maintains the single currently active JWT identifier for API access. When a new token is generated, the record with `id = 1` is updated, immediately revoking previous tokens.
+Tracks the single active API client JWT identifier.
 
-| Column | Data Type (inferred) | Constraints | Description |
+| Column | Inferred Type | Usage / Constraints in SQL | Description |
 |---|---|---|---|
-| `id` | `INTEGER` | Primary Key, Default `1` | Singleton row identifier ensuring only one active token exists globally. |
-| `jti` | `UUID` | Not Null | Unique identifier of the currently authorized JWT access token. |
-| `created_at` | `TIMESTAMP` | Not Null, Default `NOW()` | Timestamp when the active token was generated or replaced. |
+| `id` | `INTEGER` | Primary Key (`id = 1` enforced on upsert and lookup) | Singleton row identifier ensuring only one active token exists at a time. |
+| `jti` | `UUID` | Not Null | Unique JWT identifier (`jti`) of the currently active Bearer token. |
+| `created_at` | `TIMESTAMP` | Updated to `NOW()` on conflict | Timestamp when the active token was stored or replaced. |
 
 ### Table: `users`
 
-Stores end-user guest accounts and enforces the 24-hour expiration window.
+Stores guest user accounts and enforces the 24-hour validity window.
 
-| Column | Data Type (inferred) | Constraints | Description |
+| Column | Inferred Type | Usage / Constraints in SQL | Description |
 |---|---|---|---|
-| `user_uuid` | `UUID` | Primary Key | Unique identifier for the user, generated server-side via `uuid.uuid4()`. |
-| `username` | `VARCHAR(50)` | Unique (`users_username_key`), Not Null | Case-sensitive user-chosen display name. |
-| `created_at` | `TIMESTAMP` | Not Null, Default `NOW()` | Account creation timestamp used to evaluate the 24-hour validity condition. |
+| `user_uuid` | `UUID` | Primary Key (`uuid.uuid4()`) | Server-generated UUID v4 identifier for the guest user. |
+| `username` | `VARCHAR(50)` | Unique (`users_username_key`), Not Null | Case-sensitive trimmed username (max 50 characters validated in `signup.py`). |
+| `created_at` | `TIMESTAMP` | Not Null, Default `NOW()` | Creation timestamp checked via `created_at > NOW() - INTERVAL '24 hours'`. |
 
 ### Table: `conversations`
 
-Stores conversation threads associated with a guest user.
+Stores conversation threads per user.
 
-| Column | Data Type (inferred) | Constraints | Description |
+| Column | Inferred Type | Usage / Constraints in SQL | Description |
 |---|---|---|---|
-| `chat_id` | `UUID` | Primary Key, Default generated | Unique conversation identifier. |
-| `user_uuid` | `UUID` | Foreign Key → `users.user_uuid`, Not Null | Owner of the conversation. |
-| `title` | `VARCHAR` / `TEXT` | Nullable | Conversation title (reserved for future title generation). |
-| `created_at` | `TIMESTAMP` | Not Null, Default `NOW()` | Timestamp of conversation creation. |
-| `updated_at` | `TIMESTAMP` | Not Null, Default `NOW()` | Timestamp of latest conversation activity. Updated on every `save_message` call. |
+| `chat_id` | `UUID` | Primary Key (DB-generated on insert) | Unique conversation identifier returned via `RETURNING chat_id`. |
+| `user_uuid` | `UUID` | Foreign Key referencing `users.user_uuid` | Owner of the conversation thread. |
+| `title` | `TEXT` | Nullable | Optional conversation title (selected in `create_chat.py` and `get_all_chats.py`; not populated on insert). |
+| `created_at` | `TIMESTAMP` | Not Null | Conversation creation timestamp. |
+| `updated_at` | `TIMESTAMP` | Not Null, updated to `NOW()` on message save | Timestamp of latest message activity, used to sort threads descending. |
 
 ### Table: `messages`
 
-Stores individual question-answer exchanges within conversations.
+Stores question-answer pairs within conversations.
 
-| Column | Data Type (inferred) | Constraints | Description |
+| Column | Inferred Type | Usage / Constraints in SQL | Description |
 |---|---|---|---|
-| `message_id` | `UUID` | Primary Key, Default generated | Unique message exchange identifier. |
-| `user_uuid` | `UUID` | Foreign Key → `users.user_uuid`, Not Null | User who submitted the message. |
-| `chat_id` | `UUID` | Foreign Key → `conversations.chat_id`, Not Null | Conversation to which this exchange belongs. |
-| `question` | `TEXT` | Not Null | User prompt/query submitted to the LLM. |
-| `answer` | `TEXT` | Not Null | Response content generated by the LLM. |
-| `model` | `VARCHAR` / `TEXT` | Not Null | Groq model identifier used to generate the answer. |
-| `created_at` | `TIMESTAMP` | Not Null, Default `NOW()` | Timestamp when the message exchange occurred. |
+| `message_id` | `UUID` | Primary Key (DB-generated on insert) | Unique identifier returned on insert in `save_message.py`. |
+| `user_uuid` | `UUID` | Foreign Key referencing `users.user_uuid` | Owner of the message exchange. |
+| `chat_id` | `UUID` | Foreign Key referencing `conversations.chat_id` | Parent conversation thread. |
+| `question` | `TEXT` | Not Null | User prompt submitted to the LLM. |
+| `answer` | `TEXT` | Not Null | Assistant response returned by Groq. |
+| `model` | `TEXT` | Not Null | Groq model ID (`response.model`) that generated the answer. |
+| `created_at` | `TIMESTAMP` | Not Null | Timestamp used for chronological ordering (`ORDER BY created_at ASC`). |
 
-### Relational Schema
+### Relational Relationships & SQL Source Mapping
 
 ```text
-api_active_token (singleton active token record)
+api_active_token (standalone singleton row, id = 1)
 
 users.user_uuid ──< conversations.user_uuid
 users.user_uuid ──< messages.user_uuid
 conversations.chat_id ──< messages.chat_id
 ```
 
-### Database Models and Source Locations
-
-No ORM is used; all operations execute raw parameterized SQL via `psycopg`:
-- `APIAuth/token_database.py` — manages upsert and lookup in `api_active_token`
-- `auth/database.py` — connection factory (`get_db_connection`)
-- `auth/signup.py` — inserts new records into `users`
-- `auth/login.py` — selects and validates records in `users`
-- `chat/chat_service.py` — validates ownership and validity in `users` and `conversations`
-- `chat/create_chat.py` — inserts new records into `conversations`
-- `chat/get_history.py` — selects chronological messages from `messages`
-- `chat/save_message.py` — inserts new records into `messages` and updates `conversations.updated_at`
-- `chat_Management/get_all_chats.py` — selects user threads from `conversations`
-
-### Migrations
-
-No migration scripts exist in the repository; tables are provisioned directly in PostgreSQL.
+- `APIAuth/token_database.py` — upserts and queries `api_active_token`
+- `auth/database.py` — opens `psycopg.connect(DATABASE_URL)`
+- `auth/signup.py` — inserts into `users`
+- `auth/login.py` — queries `users` with 24-hour validity check
+- `chat/chat_service.py` — validates `users` (24-hour check) and `conversations` ownership
+- `chat/create_chat.py` — inserts into `conversations`
+- `chat/get_history.py` — selects chronological rows from `messages`
+- `chat/save_message.py` — inserts into `messages` and updates `conversations.updated_at`
+- `chat_Management/get_all_chats.py` — queries user threads from `conversations`
 
 ---
 
 ## E. API Inventory
 
-| Method | Endpoint | File | Function | Auth Requirement | Purpose |
-|---|---|---|---|---|---|
-| `GET` | `/health` | `main.py` | `health_check` | None | Public health check verifying the server is operational. |
-| `POST` | `/token` | `main.py` | `create_access_token` | HTTP Basic Auth (`API_AUTH_USERNAME`, `API_AUTH_PASSWORD`) | Issues a new HS256 JWT access token and registers its `jti` in `api_active_token`. |
-| `GET` | `/models` | `main.py` | `available_models` | HTTP Bearer JWT | Retrieves all active Groq LLM models and their metadata. |
-| `POST` | `/signup` | `main.py` | `user_signup` | HTTP Bearer JWT | Registers a new guest user with a unique username; returns user UUID. |
-| `POST` | `/login` | `main.py` | `user_login` | HTTP Bearer JWT | Authenticates a guest user with username + UUID within the 24-hour period. |
-| `POST` | `/chat` | `main.py` | `user_chat` | HTTP Bearer JWT | Sends a user message, calls Groq LLM, stores question/answer, and returns the response. |
-| `POST` | `/chat/history` | `main.py` | `user_chat_history` | HTTP Bearer JWT | Retrieves full chronological message history for a conversation. |
-| `POST` | `/chats` | `main.py` | `user_all_chats` | HTTP Bearer JWT | Retrieves all conversation threads belonging to a user. |
+All request models are defined in `server/main.py` using Pydantic `BaseModel`, and CORS middleware is configured with `allow_origins=["*"]`, `allow_credentials=False`, `allow_methods=["*"]`, `allow_headers=["*"]`.
 
-### Authentication Scheme Details
-
-1. **HTTP Basic Auth (`POST /token`):**
-   - Header: `Authorization: Basic <base64(username:password)>`
-   - Validated against `API_AUTH_USERNAME` and `API_AUTH_PASSWORD` via `hmac.compare_digest`.
-   - On success, generates a signed JWT and writes `jti` to `api_active_token (id=1)`.
-2. **HTTP Bearer JWT (Protected Endpoints):**
-   - Header: `Authorization: Bearer <token>`
-   - Validates cryptographic signature using `JWT_SECRET` (HS256).
-   - Validates required claims `jti` and `iat`.
-   - Verifies `jti` against `api_active_token` in the database to guarantee the token has not been superseded.
-3. **End-User Guest Authorization (Application Layer):**
-   - Validates `user_uuid` existence in the `users` table.
-   - Enforces `created_at > NOW() - INTERVAL '24 hours'`.
+| Method | Endpoint | Handler (`main.py`) | Request Schema | Auth Requirement | Error HTTP Statuses | Purpose |
+|---|---|---|---|---|---|---|
+| `GET` | `/health` | `health_check()` | None | None (Public) | — | Returns server health status. |
+| `POST` | `/token` | `create_access_token()` | None | HTTP Basic Auth (`require_basic_auth`) | `401`, `500` | Issues a signed HS256 JWT and stores its `jti` as the single active token. |
+| `GET` | `/models` | `available_models()` | None | Bearer JWT (`require_jwt`) | `401`, `500` | Returns active Groq models matching `GROQ_CHAT_MODELS`. |
+| `POST` | `/signup` | `user_signup()` | `SignupRequest { username: str }` | Bearer JWT (`require_jwt`) | `401`, `400`, `422` | Registers a new guest user and returns `user_uuid`, `username`, `created_at`. |
+| `POST` | `/login` | `user_login()` | `LoginRequest { username: str, user_uuid: str }` | Bearer JWT (`require_jwt`) | `401`, `422` | Authenticates a guest user if within 24 hours of signup. |
+| `POST` | `/chat` | `user_chat()` | `ChatRequest { user_uuid: str, model: str, message: str, chat_id: str \| None = None }` | Bearer JWT (`require_jwt`) | `401`, `400`, `422` | Validates user/chat, fetches history, calls Groq, saves exchange, and returns reply + token usage. |
+| `POST` | `/chat/history` | `user_chat_history()` | `ChatHistoryRequest { user_uuid: str, chat_id: str }` | Bearer JWT (`require_jwt`) | `401`, `400`, `422` | Returns chronological message history for a user's conversation. |
+| `POST` | `/chats` | `user_all_chats()` | `AllChatsRequest { user_uuid: str }` | Bearer JWT (`require_jwt`) | `401`, `400`, `422` | Lists all conversations for a user ordered by `updated_at DESC`. |
 
 ---
 
 ## F. Environment Configuration
 
-| Variable | Purpose | Used By | Required |
+| Variable | Required | Used By | Purpose |
 |---|---|---|---|
-| `DATABASE_URL` | PostgreSQL connection URI for Neon database | `auth/database.py` | **Yes** |
-| `GROQ_API_KEY` | API key for Groq cloud LLM platform | `LLM/groq_connection.py`, `LLM/groq_chat.py` | **Yes** |
-| `API_AUTH_USERNAME` | Username required for HTTP Basic Auth to issue JWT tokens | `APIAuth/basic_auth.py` | **Yes** |
-| `API_AUTH_PASSWORD` | Password required for HTTP Basic Auth to issue JWT tokens | `APIAuth/basic_auth.py` | **Yes** |
-| `JWT_SECRET` | Cryptographic secret key (minimum 32 bytes) for HS256 JWT signing and verification | `APIAuth/generate_jwt.py`, `APIAuth/verify_jwt.py` | **Yes** |
-| `JWT_ALGORITHM` | JWT signing algorithm (defaults to `HS256`) | `APIAuth/generate_jwt.py`, `APIAuth/verify_jwt.py` | Optional (default: `HS256`) |
-
-> **Security Note:** Environment variables are loaded via `dotenv` locally and supplied via Render Environment Settings in production. No secret values are hardcoded in the repository.
-
+| `DATABASE_URL` | **Yes** | `auth/database.py` | PostgreSQL connection string passed to `psycopg.connect()`. |
+| `GROQ_API_KEY` | **Yes** | `LLM/groq_connection.py`, `LLM/groq_chat.py`, `test_groq_models.py` | API key for authenticating `Groq` SDK calls. |
+| `GROQ_CHAT_MODELS` | **Yes** | `LLM/groq_connection.py` | Comma-separated list of Groq model IDs exposed by `GET /models`. |
+| `API_AUTH_USERNAME` | **Yes** | `APIAuth/basic_auth.py` | Expected username for HTTP Basic Auth on `POST /token`. |
+| `API_AUTH_PASSWORD` | **Yes** | `APIAuth/basic_auth.py` | Expected password for HTTP Basic Auth on `POST /token`. |
+| `JWT_SECRET` | **Yes** | `APIAuth/generate_jwt.py`, `APIAuth/verify_jwt.py` | Secret key (minimum 32 UTF-8 bytes) used to sign and verify HS256 JWTs. |
+| `JWT_ALGORITHM` | Optional | `APIAuth/generate_jwt.py`, `APIAuth/verify_jwt.py` | JWT signing algorithm (defaults to `"HS256"`; only `"HS256"` is permitted). |

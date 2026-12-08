@@ -4,459 +4,223 @@
 
 ## A. Application Overview
 
-Monarch AI Bot is a containerized backend REST API deployed on **Render** that allows authenticated clients to converse with LLM models hosted on **Groq**. Relational data (users, active tokens, conversations, messages) is persisted in **Neon PostgreSQL**.
+The Monarch AI Bot server is a containerized FastAPI REST API (`server/main.py`) built with Python 3.14, `psycopg 3`, `PyJWT`, and the `groq` SDK. It persists active API tokens, guest accounts, conversation threads, and message histories in PostgreSQL (Neon) and delegates LLM completions and model catalog lookups to the Groq API.
 
-### High-Level Architecture Diagram
+### High-Level Backend Architecture Diagram
 
 ```mermaid
 flowchart LR
     Client["API Client / Frontend"]
-    Render["Render Web Service<br/>(Docker Container)"]
+    Uvicorn["Uvicorn ASGI Server<br/>(Docker Port 8000)"]
     FastAPI["FastAPI App<br/>(main.py)"]
-    APIAuth["APIAuth Module<br/>(Basic Auth & JWT)"]
-    Auth["Auth Module<br/>(Guest Users)"]
-    Chat["Chat Module<br/>(chat/)"]
-    ChatMgmt["Chat Management<br/>(chat_Management/)"]
-    LLM["LLM Module<br/>(LLM/)"]
-    DB["Neon PostgreSQL"]
-    Groq["Groq API"]
+    APIAuth["APIAuth/<br/>(basic_auth, generate_jwt, verify_jwt, token_database)"]
+    Auth["auth/<br/>(database, signup, login)"]
+    Chat["chat/<br/>(chat_service, create_chat, get_history, save_message)"]
+    ChatMgmt["chat_Management/<br/>(chat_history, get_all_chats)"]
+    LLM["LLM/<br/>(groq_connection, groq_chat, prompt)"]
+    Postgres[("Neon PostgreSQL")]
+    Groq["Groq Cloud API"]
 
-    Client -->|HTTPS Requests| Render
-    Render --> FastAPI
-    FastAPI -->|1. Validate Client Auth| APIAuth
-    APIAuth -->|Active Token Check| DB
-    FastAPI -->|2. Guest Identity| Auth
-    FastAPI -->|3. Chat Service| Chat
-    FastAPI -->|4. History & Listings| ChatMgmt
-    Chat --> LLM
-    Auth --> DB
-    Chat --> DB
-    ChatMgmt --> DB
-    LLM -->|Completions & Catalog| Groq
+    Client -->|HTTPS / JSON| Uvicorn
+    Uvicorn --> FastAPI
+    FastAPI -->|Basic Auth & Bearer JWT| APIAuth
+    APIAuth -->|Upsert / Verify jti| Postgres
+    FastAPI -->|Signup & Login| Auth
+    FastAPI -->|Chat Execution| Chat
+    FastAPI -->|History & Thread Listing| ChatMgmt
+    Auth -->|SQL Queries| Postgres
+    Chat -->|SQL Queries| Postgres
+    ChatMgmt -->|SQL Queries| Postgres
+    Chat -->|Completions| LLM
+    FastAPI -->|Model Catalog| LLM
+    LLM -->|models.list & completions| Groq
 ```
 
-### Component Interaction & Deployment Model
+---
 
-1. **Deployment Platform (Render):** The application runs as a containerized web service built from `server/Dockerfile` using `python:3.14-slim` and `uv`. Render provides HTTPS termination, container management, and environment variable injection.
-2. **Health Monitoring:** Render or monitoring agents probe `GET /health` to verify server availability.
-3. **Dual-Layer Authentication:**
-   - **Tier 1 (API Client Level):** API clients authenticate with HTTP Basic Auth at `POST /token` to obtain a signed JWT. Protected endpoints require `Authorization: Bearer <token>`, verified both cryptographically (HS256) and against `api_active_token` in PostgreSQL.
-   - **Tier 2 (End-User Level):** Guest users register with a username, obtain a server-generated UUID, and are authorized to interact with the chatbot within a 24-hour window from account creation.
-4. **Data Persistence:** Database queries use `psycopg 3` via connection pooling in `auth/database.py`.
-5. **LLM Inference:** `LLM/groq_chat.py` interacts with Groq cloud completions with custom system instructions and multi-turn context.
+## B. Application Initialization
+
+1. **Container Startup (`server/Dockerfile`)**:
+   - Uses `python:3.14-slim` and installs locked dependencies into `/app/.venv` with `uv sync --frozen --no-install-project`.
+   - Exposes port `8000` and launches `uvicorn main:app --host 0.0.0.0 --port 8000`.
+2. **Module Loading (`server/main.py`)**:
+   - Instantiates `app = FastAPI()`.
+   - Registers `CORSMiddleware` with `allow_origins=["*"]`, `allow_credentials=False`, `allow_methods=["*"]`, and `allow_headers=["*"]`.
+   - Instantiates `basic_security = HTTPBasic()` and `bearer_security = HTTPBearer()`.
+   - Imported service modules call `load_dotenv()` (`APIAuth/basic_auth.py`, `APIAuth/generate_jwt.py`, `APIAuth/verify_jwt.py`, `auth/database.py`, `LLM/groq_chat.py`, `LLM/groq_connection.py`) so environment variables from `server/.env` are available locally.
 
 ---
 
-## B. Authentication Flow
+## C. Authentication Flows
 
-The application implements a two-tier authentication architecture:
+The backend implements two independent authentication layers:
+1. **API Client Authentication (`APIAuth/`)**: HTTP Basic Auth issues a signed HS256 JWT whose `jti` is recorded in `api_active_token` (`id = 1`).
+2. **Guest User Identity (`auth/`)**: Username + server-generated UUID v4 accounts valid for 24 hours from creation.
 
-1. **API Client Authentication (Basic Auth + JWT with Database Revocation):** Guards the API endpoints from unauthorized callers.
-2. **End-User Guest Authentication (Username + UUID + 24-Hour Expiration):** Identifies end-users and scopes conversations.
-
----
-
-### Tier 1: API Client Authentication Flow (Token Generation & Verification)
+### Tier 1: API Client Token Issuance and Verification
 
 ```mermaid
 sequenceDiagram
     participant Client
-    participant FastAPI as main.py
-    participant BasicAuth as APIAuth/basic_auth.py
+    participant Main as main.py
+    participant Basic as APIAuth/basic_auth.py
     participant GenJWT as APIAuth/generate_jwt.py
     participant TokenDB as APIAuth/token_database.py
     participant VerifyJWT as APIAuth/verify_jwt.py
-    participant Postgres as Neon PostgreSQL
+    participant DB as PostgreSQL
 
-    Note over Client,Postgres: 1. Token Issuance (POST /token)
-    Client->>FastAPI: POST /token (Authorization: Basic base64(user:pass))
-    FastAPI->>BasicAuth: verify_basic_auth(username, password)
-    BasicAuth->>BasicAuth: hmac.compare_digest with API_AUTH_USERNAME & API_AUTH_PASSWORD
-    alt Basic Auth Fails
-        BasicAuth-->>FastAPI: {success: false, error}
-        FastAPI-->>Client: 401 Unauthorized (WWW-Authenticate: Basic)
-    else Basic Auth Succeeds
-        FastAPI->>GenJWT: generate_jwt()
-        GenJWT->>GenJWT: Sign payload {jti, iat} with JWT_SECRET (HS256)
-        GenJWT-->>FastAPI: {token, jti}
-        FastAPI->>TokenDB: store_active_token(jti)
-        TokenDB->>Postgres: INSERT INTO api_active_token (id, jti) VALUES (1, %s) ON CONFLICT (id) DO UPDATE ...
-        Postgres-->>TokenDB: jti, created_at
-        TokenDB-->>FastAPI: {success: true}
-        FastAPI-->>Client: 200 OK {token, token_type: "Bearer", jti}
+    Note over Client,DB: 1. Token Generation (POST /token)
+    Client->>Main: POST /token (Authorization: Basic base64(user:pass))
+    Main->>Basic: require_basic_auth -> verify_basic_auth(username, password)
+    Basic->>Basic: hmac.compare_digest against API_AUTH_USERNAME & API_AUTH_PASSWORD
+    alt Invalid Credentials or Missing Config
+        Basic-->>Main: {success: false, error}
+        Main-->>Client: 401 Unauthorized (WWW-Authenticate: Basic)
+    else Valid Credentials
+        Main->>GenJWT: generate_jwt()
+        GenJWT->>GenJWT: Validate JWT_SECRET (>=32 bytes) & HS256, encode {jti: uuid4(), iat: utcnow}
+        GenJWT-->>Main: {success: true, token, token_type: "Bearer", jti}
+        Main->>TokenDB: store_active_token(jti)
+        TokenDB->>DB: INSERT INTO api_active_token (id, jti) VALUES (1, %s) ON CONFLICT (id) DO UPDATE SET jti = EXCLUDED.jti, created_at = NOW()
+        DB-->>TokenDB: jti, created_at
+        TokenDB-->>Main: {success: true}
+        Main-->>Client: 200 OK {success, message, token, token_type, jti}
     end
 
-    Note over Client,Postgres: 2. Protected Request Verification
-    Client->>FastAPI: POST /chat (Authorization: Bearer <token>)
-    FastAPI->>VerifyJWT: verify_jwt(token)
-    VerifyJWT->>VerifyJWT: Cryptographic decode & signature verification (HS256)
-    VerifyJWT->>TokenDB: verify_active_token(jti)
-    TokenDB->>Postgres: SELECT jti FROM api_active_token WHERE id = 1 AND jti = %s
-    Postgres-->>TokenDB: Record found or None
-    alt Token Mismatch or Revoked
-        TokenDB-->>VerifyJWT: {success: false, error: "Token revoked or no longer valid."}
-        VerifyJWT-->>FastAPI: {success: false}
-        FastAPI-->>Client: 401 Unauthorized (WWW-Authenticate: Bearer)
-    else Token Matches Active Database Record
-        TokenDB-->>VerifyJWT: {success: true}
-        VerifyJWT-->>FastAPI: {success: true, payload}
-        FastAPI->>FastAPI: Route handler execution proceeds
+    Note over Client,DB: 2. Protected Request Verification (require_jwt)
+    Client->>Main: Protected Request (Authorization: Bearer <token>)
+    Main->>VerifyJWT: require_jwt -> verify_jwt(credentials.credentials)
+    VerifyJWT->>VerifyJWT: jwt.decode(token, JWT_SECRET, algorithms=["HS256"], options={"require": ["jti", "iat"]})
+    alt Decode / Signature Failure
+        VerifyJWT-->>Main: {success: false, error}
+        Main-->>Client: 401 Unauthorized (WWW-Authenticate: Bearer)
+    else Signature Valid
+        VerifyJWT->>TokenDB: verify_active_token(payload["jti"])
+        TokenDB->>DB: SELECT jti FROM api_active_token WHERE id = 1 AND jti = %s
+        DB-->>TokenDB: Row or None
+        alt Mismatch / Revoked
+            TokenDB-->>VerifyJWT: {success: false, error: "Token revoked or no longer valid."}
+            VerifyJWT-->>Main: {success: false, error}
+            Main-->>Client: 401 Unauthorized (WWW-Authenticate: Bearer)
+        else Active Token Matches
+            TokenDB-->>VerifyJWT: {success: true}
+            VerifyJWT-->>Main: {success: true, payload}
+            Main->>Main: Execute route handler
+        end
     end
 ```
 
-**Single Active Token Mechanism:**
-- Storing `id = 1` in `api_active_token` guarantees that generating a new token automatically invalidates any previously issued token.
-
----
-
-### Tier 2: End-User Guest Authentication Flow (Signup, Login & Expiration)
+### Tier 2: Guest Signup and Login
 
 ```mermaid
 sequenceDiagram
     participant Client
-    participant FastAPI as main.py
+    participant Main as main.py
     participant Signup as auth/signup.py
     participant Login as auth/login.py
-    participant Postgres as Neon PostgreSQL
+    participant DB as PostgreSQL
 
-    Note over Client,Postgres: Guest Signup (POST /signup + Bearer JWT)
-    Client->>FastAPI: POST /signup {username}
-    FastAPI->>Signup: signup(username)
-    Signup->>Signup: Validate username (1-50 chars, trimmed), generate uuid.uuid4()
-    Signup->>Postgres: INSERT INTO users (user_uuid, username) RETURNING ...
-    Postgres-->>Signup: user_uuid, username, created_at
-    Signup-->>FastAPI: {success: true, user: {...}}
-    FastAPI-->>Client: 200 OK
+    Note over Client,DB: Guest Signup (POST /signup + Bearer JWT)
+    Client->>Main: POST /signup {username}
+    Main->>Signup: signup(request.username)
+    Signup->>Signup: Trim username, enforce length <= 50, generate uuid.uuid4()
+    Signup->>DB: INSERT INTO users (user_uuid, username) VALUES (%s, %s) RETURNING user_uuid, username, created_at
+    alt UniqueViolation / Validation Error
+        Signup-->>Main: {success: false, error}
+        Main-->>Client: 400 Bad Request
+    else Success
+        DB-->>Signup: user_uuid, username, created_at
+        Signup-->>Main: {success: true, message: "Signup successful.", user: {...}}
+        Main-->>Client: 200 OK
+    end
 
-    Note over Client,Postgres: Guest Login (POST /login + Bearer JWT)
-    Client->>FastAPI: POST /login {username, user_uuid}
-    FastAPI->>Login: login(username, user_uuid)
-    Login->>Postgres: SELECT ..., (created_at > NOW() - INTERVAL '24 hours') AS is_valid FROM users ...
-    Postgres-->>Login: User record
-    alt User Not Found
-        Login-->>FastAPI: {success: false, error: "Invalid username or UUID."}
-        FastAPI-->>Client: 401 Unauthorized
-    else Account Expired (>24 hours)
-        Login-->>FastAPI: {success: false, error: "Account expired. The 24-hour signup period has ended."}
-        FastAPI-->>Client: 401 Unauthorized
+    Note over Client,DB: Guest Login (POST /login + Bearer JWT)
+    Client->>Main: POST /login {username, user_uuid}
+    Main->>Login: login(request.username, request.user_uuid)
+    Login->>Login: Trim username, parse UUID(user_uuid)
+    Login->>DB: SELECT user_uuid, username, created_at, (created_at > NOW() - INTERVAL '24 hours') AS is_valid FROM users WHERE username = %s AND user_uuid = %s
+    DB-->>Login: Row or None
+    alt User Not Found or Expired (>24h)
+        Login-->>Main: {success: false, error}
+        Main-->>Client: 401 Unauthorized
     else Active Account
-        Login-->>FastAPI: {success: true, user: {...}}
-        FastAPI-->>Client: 200 OK
+        Login-->>Main: {success: true, message: "Login successful.", user: {...}}
+        Main-->>Client: 200 OK
     end
 ```
 
 ---
 
-## C. Main Application Flows
+## D. Endpoint Execution Flows
 
-### 1. Health Check
+### 1. Health Check (`GET /health`)
+- Public endpoint (no dependencies).
+- `health_check()` in `main.py` immediately returns `{"success": true, "status": "healthy", "message": "Monarch AI Bot server is running."}`.
 
-- **Trigger:** Health probes from Render, uptime monitors, or external clients.
-- **Endpoint:** `GET /health`.
-- **Authentication:** None (public endpoint).
-- **Handler:** `health_check()` in `main.py`.
-- **Response:** `{"success": true, "status": "healthy", "message": "Monarch AI Bot server is running."}`.
+### 2. Model Catalog (`GET /models`)
+- Protected by `Depends(require_jwt)`.
+- `available_models()` calls `get_available_models()` in `LLM/groq_connection.py`:
+  1. Validates `GROQ_API_KEY` and `GROQ_CHAT_MODELS` environment variables.
+  2. Splits `GROQ_CHAT_MODELS` on `,` and strips whitespace to build `model_ids`.
+  3. Calls `Groq(api_key=api_key).models.list()` and indexes active models (`if getattr(model, "active", True)`).
+  4. Iterates through `model_ids` in configured order, keeping only models present in `available_models`, formatting `created` via `format_created_date(model.created)`.
+  5. Returns `{"success": true, "total_models": len(filtered_models), "models": filtered_models}`.
+- On failure (`not response["success"]`), `main.py` raises `HTTPException(status_code=500, detail=response["error"])`.
 
-### 2. Token Issuance (Client Authentication)
-
-- **Trigger:** API client authenticates using HTTP Basic Auth.
-- **Endpoint:** `POST /token`.
-- **Authentication:** `require_basic_auth` dependency (`API_AUTH_USERNAME`, `API_AUTH_PASSWORD`).
-- **Handler:** `create_access_token()` in `main.py`.
-- **Services:** `generate_jwt()` (`APIAuth/generate_jwt.py`), `store_active_token()` (`APIAuth/token_database.py`).
-- **Database:** Upsert row with `id = 1` in `api_active_token`.
-- **Response:** `{"success": true, "message": "JWT generated successfully.", "token": "...", "token_type": "Bearer", "jti": "..."}`.
-
-### 3. Guest Signup
-
-- **Trigger:** Client sends `POST /signup` with `{"username": "..."}`.
-- **Endpoint:** `POST /signup`.
-- **Authentication:** Requires active Bearer JWT.
-- **Handler:** `user_signup()` in `main.py`.
-- **Service:** `signup()` in `auth/signup.py`.
-- **Database:** `INSERT INTO users (user_uuid, username) RETURNING ...`.
-- **Response:** `{"success": true, "message": "Signup successful.", "user": {"user_uuid": "...", "username": "...", "created_at": "..."}}`.
-
-### 4. User Login
-
-- **Trigger:** Client sends `POST /login` with `{"username": "...", "user_uuid": "..."}`.
-- **Endpoint:** `POST /login`.
-- **Authentication:** Requires active Bearer JWT.
-- **Handler:** `user_login()` in `main.py`.
-- **Service:** `login()` in `auth/login.py`.
-- **Database:** `SELECT ... FROM users WHERE username = %s AND user_uuid = %s` with 24-hour check.
-- **Response:** `{"success": true, "message": "Login successful.", "user": {...}}`.
-
-### 5. Chat Interaction (Send Message & LLM Response)
-
-- **Trigger:** Client sends `POST /chat` with `{"user_uuid", "model", "message", "chat_id?"}`.
-- **Endpoint:** `POST /chat`.
-- **Authentication:** Requires active Bearer JWT.
-- **Handler:** `user_chat()` in `main.py`.
-- **Service:** `chat_service()` in `chat/chat_service.py`.
-- **Execution steps:**
-  1. Validate input fields and user UUID format.
-  2. Verify user existence and 24-hour validity in `users`.
-  3. If `chat_id` provided, verify ownership in `conversations`.
-  4. If `chat_id` omitted, call `create_chat(user_uuid)` to insert a new conversation.
-  5. Fetch conversation history via `get_chat_history(user_uuid, chat_id)`.
-  6. Invoke `groq_chat(model, message, history)` to get completions from Groq.
-  7. Persist question and answer via `save_message(user_uuid, chat_id, question, answer, model)`.
-  8. Return completion response with model and token usage.
-
-### 6. Conversation History Retrieval
-
-- **Trigger:** Client sends `POST /chat/history` with `{"user_uuid", "chat_id"}`.
-- **Endpoint:** `POST /chat/history`.
-- **Authentication:** Requires active Bearer JWT.
-- **Handler:** `user_chat_history()` in `main.py`.
-- **Service:** `chat_history()` in `chat_Management/chat_history.py` → `get_chat_history()` in `chat/get_history.py`.
-- **Database:** `SELECT question, answer, model, created_at FROM messages WHERE user_uuid = %s AND chat_id = %s ORDER BY created_at ASC`.
-- **Response:** `{"success": true, "chat_id": "...", "user_uuid": "...", "total_messages": N, "history": [...]}`.
-
-### 7. List User Conversations
-
-- **Trigger:** Client sends `POST /chats` with `{"user_uuid"}`.
-- **Endpoint:** `POST /chats`.
-- **Authentication:** Requires active Bearer JWT.
-- **Handler:** `user_all_chats()` in `main.py`.
-- **Service:** `get_all_chats()` in `chat_Management/get_all_chats.py`.
-- **Database:** `SELECT chat_id, title, created_at, updated_at FROM conversations WHERE user_uuid = %s ORDER BY updated_at DESC`.
-- **Response:** `{"success": true, "user_uuid": "...", "total_conversations": N, "conversations": [...]}`.
-
-### 8. Available Models Discovery
-
-- **Trigger:** Client sends `GET /models`.
-- **Endpoint:** `GET /models`.
-- **Authentication:** Requires active Bearer JWT.
-- **Handler:** `available_models()` in `main.py`.
-- **Service:** `get_available_models()` in `LLM/groq_connection.py`.
-- **External API:** `Groq().models.list()`.
-- **Response:** `{"success": true, "total_models": N, "models": [...]}`.
-
----
-
-## D. Code Execution Flows
-
-### 1. Inbound Request Protection via JWT Dependency
+### 3. Chat Completion (`POST /chat`)
+- Protected by `Depends(require_jwt)`.
+- `user_chat(request: ChatRequest)` calls `chat_service(user_uuid, model, message, chat_id)` in `chat/chat_service.py`:
 
 ```text
-Inbound HTTP Request to Protected Endpoint
+POST /chat {user_uuid, model, message, chat_id?}
   │
   ▼
-FastAPI Dependency: require_jwt() in main.py
+main.py :: require_jwt()
   │
-  ├── 1. Extract Bearer token from Authorization header
-  │
-  ├── 2. APIAuth/verify_jwt.py :: verify_jwt(token)
-  │      ├── Cryptographic decode with JWT_SECRET (HS256)
-  │      ├── Verify presence of claims: 'jti', 'iat'
-  │      │
-  │      └── 3. APIAuth/token_database.py :: verify_active_token(jti)
-  │             └── SQL: SELECT jti FROM api_active_token WHERE id = 1 AND jti = %s
-  │
-  ├── [If token missing, invalid, or revoked]
-  │      └── Raise HTTPException(401, detail=error, headers={"WWW-Authenticate": "Bearer"})
-  │
-  └── [If token valid & active]
-         └── Yield payload to route handler; execution proceeds
-```
-
-### 2. Token Creation Flow
-
-```text
-Client
-  │  POST /token (Authorization: Basic base64(username:password))
-  ▼
-main.py :: require_basic_auth()
-  │  APIAuth/basic_auth.py :: verify_basic_auth(username, password)
-  │  hmac.compare_digest with API_AUTH_USERNAME & API_AUTH_PASSWORD
-  ▼
-main.py :: create_access_token()
-  │
-  ├── APIAuth/generate_jwt.py :: generate_jwt()
-  │   └── Signs {jti: uuid4(), iat: now()} with HS256
-  │
-  ├── APIAuth/token_database.py :: store_active_token(jti)
-  │   └── SQL: INSERT INTO api_active_token (id, jti) VALUES (1, %s)
-  │            ON CONFLICT (id) DO UPDATE SET jti = EXCLUDED.jti, created_at = NOW()
-  │
-  └── Return {success: true, token, token_type: "Bearer", jti}
-```
-
-### 3. Chat Message Execution Flow
-
-```text
-Client
-  │  POST /chat (Authorization: Bearer <token>) {user_uuid, model, message, chat_id?}
-  ▼
-main.py :: require_jwt() [Validates Bearer token & active DB state]
   ▼
 main.py :: user_chat(request: ChatRequest)
-  ▼
-chat/chat_service.py :: chat_service(user_uuid, model, message, chat_id)
   │
-  ├── 1. Validate inputs (ValueError on empty / malformed UUIDs)
-  ├── 2. Database check: user eligibility in 'users' (created_at > NOW() - 24 hours)
-  ├── 3. [If chat_id given] Database check: conversation ownership in 'conversations'
-  ├── 4. [If chat_id None] chat/create_chat.py :: create_chat(user_uuid)
-  │      └── SQL: INSERT INTO conversations (user_uuid) RETURNING chat_id, ...
+  ▼
+chat/chat_service.py :: chat_service()
+  ├── 1. Validate non-empty user_uuid, model, message and UUID(user_uuid)
+  ├── 2. Query users: SELECT (created_at > NOW() - INTERVAL '24 hours') WHERE user_uuid = %s
+  │      ├── Not found -> {success: False, error: "User not found."}
+  │      └── Expired   -> {success: False, error: "Account expired. The 24-hour signup period has ended."}
+  ├── 3. If chat_id is not None:
+  │      ├── Validate UUID(chat_id)
+  │      └── Query conversations WHERE chat_id = %s AND user_uuid = %s (400 if missing)
+  ├── 4. If chat_id is None:
+  │      └── chat/create_chat.py :: create_chat(user_uuid)
+  │             └── INSERT INTO conversations (user_uuid) RETURNING chat_id, ...
   ├── 5. chat/get_history.py :: get_chat_history(user_uuid, chat_id)
-  │      └── SQL: SELECT question, answer, model, created_at FROM messages ORDER BY created_at ASC
+  │      └── SELECT question, answer, model, created_at FROM messages ORDER BY created_at ASC
   ├── 6. LLM/groq_chat.py :: groq_chat(model, message, history)
   │      ├── Prepend SYSTEM_PROMPT from LLM/prompt.py
-  │      ├── Append history pairs and new user message
-  │      └── client.chat.completions.create(model, messages) via Groq API
+  │      ├── Append alternating user/assistant history messages + current user message
+  │      └── Groq(api_key).chat.completions.create(model=model, messages=messages)
   ├── 7. chat/save_message.py :: save_message(user_uuid, chat_id, question, answer, model)
-  │      ├── SQL: INSERT INTO messages (user_uuid, chat_id, question, answer, model)
-  │      └── SQL: UPDATE conversations SET updated_at = NOW()
+  │      ├── INSERT INTO messages (user_uuid, chat_id, question, answer, model)
+  │      └── UPDATE conversations SET updated_at = NOW() WHERE chat_id = %s AND user_uuid = %s
   └── 8. Return {success: true, user_uuid, chat_id, question, answer, model, usage}
-  ▼
-main.py :: Returns 200 OK JSON response
 ```
 
----
+- If `chat_service()` returns `success: False`, `user_chat()` raises `HTTPException(status_code=400, detail=response["error"])`.
 
-## E. API Request and Response Flows
+### 4. Chat History (`POST /chat/history`)
+- Protected by `Depends(require_jwt)`.
+- `user_chat_history(request: ChatHistoryRequest)` calls `chat_history(user_uuid, chat_id)` in `chat_Management/chat_history.py`.
+- Validates `UUID(user_uuid)` and `UUID(chat_id)`, then delegates to `get_chat_history(user_uuid, chat_id)` in `chat/get_history.py`.
+- Raises `HTTPException(400)` if `success` is `False`.
 
-### GET `/health`
-- **Auth:** None.
-- **Response:** `{"success": true, "status": "healthy", "message": "Monarch AI Bot server is running."}` (HTTP 200).
-
-### POST `/token`
-- **Auth:** HTTP Basic Auth (`Authorization: Basic ...`).
-- **Body:** Empty.
-- **Success Response (200):**
-  ```json
-  {
-      "success": true,
-      "message": "JWT generated successfully.",
-      "token": "eyJhbGciOi...",
-      "token_type": "Bearer",
-      "jti": "18f92931-6b83-4a12-88ec-212bb4df59d8"
-  }
-  ```
-- **Error Responses:** 401 Unauthorized (invalid basic auth), 500 (JWT generation or DB storage error).
-
-### GET `/models`
-- **Auth:** Bearer JWT.
-- **Success Response (200):**
-  ```json
-  {
-      "success": true,
-      "total_models": 12,
-      "models": [
-          {
-              "id": "llama-3.3-70b-versatile",
-              "owned_by": "Meta",
-              "created": "06 December 2024",
-              "active": true,
-              "context_window": 131072,
-              "max_completion_tokens": 32768
-          }
-      ]
-  }
-  ```
-- **Error Responses:** 401 Unauthorized (JWT error), 500 (Groq API error).
-
-### POST `/signup`
-- **Auth:** Bearer JWT.
-- **Body:** `{"username": "monarch_user"}`.
-- **Success Response (200):**
-  ```json
-  {
-      "success": true,
-      "message": "Signup successful.",
-      "user": {
-          "user_uuid": "13a6aaf9-a69a-4b4c-915b-cd80093552dd",
-          "username": "monarch_user",
-          "created_at": "2026-11-09T10:00:00.000000"
-      }
-  }
-  ```
-- **Error Responses:** 401 Unauthorized, 400 Bad Request (duplicate username, length > 50).
-
-### POST `/login`
-- **Auth:** Bearer JWT.
-- **Body:** `{"username": "monarch_user", "user_uuid": "13a6aaf9-a69a-4b4c-915b-cd80093552dd"}`.
-- **Success Response (200):** Same user payload as signup.
-- **Error Responses:** 401 Unauthorized (invalid credentials, expired account past 24 hours, invalid JWT).
-
-### POST `/chat`
-- **Auth:** Bearer JWT.
-- **Body:** `{"user_uuid": "...", "model": "llama-3.3-70b-versatile", "message": "Hello!", "chat_id": null}`.
-- **Success Response (200):**
-  ```json
-  {
-      "success": true,
-      "user_uuid": "...",
-      "chat_id": "...",
-      "question": "Hello!",
-      "answer": "Hello! How can I assist you today?",
-      "model": "llama-3.3-70b-versatile",
-      "usage": {
-          "prompt_tokens": 150,
-          "completion_tokens": 12,
-          "total_tokens": 162
-      }
-  }
-  ```
-- **Error Responses:** 401 Unauthorized, 400 Bad Request (expired user, invalid conversation, Groq error).
-
-### POST `/chat/history`
-- **Auth:** Bearer JWT.
-- **Body:** `{"user_uuid": "...", "chat_id": "..."}`.
-- **Success Response (200):**
-  ```json
-  {
-      "success": true,
-      "chat_id": "...",
-      "user_uuid": "...",
-      "total_messages": 2,
-      "history": [
-          {
-              "question": "What is Python?",
-              "answer": "Python is a high-level programming language.",
-              "model": "llama-3.3-70b-versatile",
-              "created_at": "2026-11-09T10:05:00.000000"
-          }
-      ]
-  }
-  ```
-
-### POST `/chats`
-- **Auth:** Bearer JWT.
-- **Body:** `{"user_uuid": "..."}`.
-- **Success Response (200):**
-  ```json
-  {
-      "success": true,
-      "user_uuid": "...",
-      "total_conversations": 1,
-      "conversations": [
-          {
-              "chat_id": "...",
-              "title": null,
-              "created_at": "...",
-              "updated_at": "..."
-          }
-      ]
-  }
-  ```
+### 5. All User Conversations (`POST /chats`)
+- Protected by `Depends(require_jwt)`.
+- `user_all_chats(request: AllChatsRequest)` calls `get_all_chats(user_uuid)` in `chat_Management/get_all_chats.py`.
+- Validates `UUID(user_uuid)` and queries `SELECT chat_id, title, created_at, updated_at FROM conversations WHERE user_uuid = %s ORDER BY updated_at DESC`.
+- Raises `HTTPException(400)` if `success` is `False`.
 
 ---
 
-## F. LLM Integration Flow
-
-1. **Origin:** Inbound request to `POST /chat` with `user_uuid`, `model`, `message`, and optional `chat_id`.
-2. **Context Assembly:** `chat_service()` retrieves prior conversation records from `messages` via `get_chat_history()`.
-3. **Prompt Framing:** `groq_chat()` loads `SYSTEM_PROMPT` from `LLM/prompt.py` and builds a structured message list:
-   - System prompt (instructions for conciseness, tone, and token efficiency).
-   - Past conversation alternating pairs: `{"role": "user", "content": question}`, `{"role": "assistant", "content": answer}`.
-   - Latest prompt: `{"role": "user", "content": message}`.
-4. **Execution:** Groq client calls `chat.completions.create(model=model, messages=messages)`.
-5. **Persistence:** `save_message()` writes the user prompt and LLM answer into `messages`, updating `conversations.updated_at`.
-6. **Delivery:** The structured JSON payload is returned to the client.
+## E. LLM Integration & Model Filtering Flow
 
 ```mermaid
 sequenceDiagram
@@ -466,122 +230,74 @@ sequenceDiagram
     participant P as prompt.py
     participant Groq as Groq API
     participant SM as save_message.py
-    participant DB as Neon PostgreSQL
+    participant DB as PostgreSQL
 
     CS->>GH: get_chat_history(user_uuid, chat_id)
-    GH->>DB: SELECT messages ORDER BY created_at ASC
-    DB-->>GH: Message history
+    GH->>DB: SELECT question, answer, model, created_at FROM messages ORDER BY created_at ASC
+    DB-->>GH: chronological rows
     GH-->>CS: history list
 
     CS->>GC: groq_chat(model, message, history)
-    GC->>P: Import SYSTEM_PROMPT
-    GC->>GC: Construct message array
-    GC->>Groq: chat.completions.create(model, messages)
-    Groq-->>GC: Completion + Usage
-    GC-->>CS: {success: true, message, model, usage}
+    GC->>P: Load SYSTEM_PROMPT
+    GC->>GC: Build [{role: system}, ...history pairs..., {role: user, content: message}]
+    GC->>Groq: client.chat.completions.create(model=model, messages=messages)
+    Groq-->>GC: response (model, choices[0].message.content, usage)
+    GC-->>CS: {success: true, model, message, usage}
 
     CS->>SM: save_message(user_uuid, chat_id, question, answer, model)
-    SM->>DB: INSERT INTO messages
-    SM->>DB: UPDATE conversations SET updated_at
-    DB-->>SM: Message saved
-    SM-->>CS: {success: true}
+    SM->>DB: INSERT INTO messages ...
+    SM->>DB: UPDATE conversations SET updated_at = NOW()
+    DB-->>SM: saved row
+    SM-->>CS: {success: true, message: {...}}
 ```
+
+### Standalone Model Verification Script (`test_groq_models.py`)
+- Executed manually as a CLI script (`python test_groq_models.py`). Not imported or invoked by `main.py`.
+- Reads `GROQ_API_KEY`, calls `client.models.list()`, filters active models, sends a minimal completion (`"Hi"`, `max_tokens=8`) to each model, and prints working model IDs suitable for configuring `GROQ_CHAT_MODELS`.
 
 ---
 
-## G. Data Flow
+## F. Database Operations & Connection Handling
 
-```mermaid
-flowchart TD
-    Client["API Client / Frontend"]
-    FastAPI["FastAPI (main.py)"]
-    APIAuth["APIAuth (Basic Auth & JWT)"]
-    Auth["auth/ (User Registry)"]
-    Chat["chat/ (Chat Service)"]
-    ChatMgmt["chat_Management/ (History & Threads)"]
-    LLM["LLM/ (Groq Integration)"]
-    Postgres["Neon PostgreSQL"]
-    Groq["Groq API"]
-
-    Client -->|1. Basic Auth Creds| FastAPI
-    FastAPI -->|Validate & Generate| APIAuth
-    APIAuth -->|Upsert jti| Postgres
-    APIAuth -->|Return Bearer Token| Client
-
-    Client -->|2. Request + Bearer Token| FastAPI
-    FastAPI -->|Verify Signature & Active jti| APIAuth
-    APIAuth -->|Check jti (id=1)| Postgres
-
-    FastAPI -->|Signup / Login| Auth
-    Auth -->|Read/Write User (24h rule)| Postgres
-
-    FastAPI -->|Chat Exchange| Chat
-    Chat -->|Fetch History & Save Message| Postgres
-    Chat -->|Inference Call| LLM
-    LLM -->|Completions| Groq
-
-    FastAPI -->|Thread Queries| ChatMgmt
-    ChatMgmt -->|Read Threads & Messages| Postgres
-
-    FastAPI -->|JSON Response| Client
-```
-
-### Data Lifecycle
-
-| Data Entity | Origin | Storage Location | Retention / Expiration |
-|---|---|---|---|
-| **Basic Auth Credentials** | Environment variables (`API_AUTH_USERNAME`, `API_AUTH_PASSWORD`) | Memory / Env | Persistent across runtime |
-| **Active JWT ID (`jti`)** | `APIAuth/generate_jwt.py` | `api_active_token` table (`id = 1`) | Single active token; replaced upon next `/token` call |
-| **Guest User Account** | `POST /signup` | `users` table | Persists in DB; active for 24 hours from `created_at` |
-| **Conversation Thread** | `chat/create_chat.py` | `conversations` table | Persistent |
-| **Message Exchange** | `chat/save_message.py` | `messages` table | Persistent |
-| **Groq Model Metadata** | Groq API (`models.list()`) | Transient (per request) | Dynamic |
+- Every database interaction opens a new connection via `auth/database.py :: get_db_connection()`, which calls `psycopg.connect(database_url)`. There is no connection pool.
+- Modules wrap connections in `with get_db_connection() as conn:` and `with conn.cursor() as cursor:`, providing automatic transaction commit/rollback and connection closure.
+- All queries use parameterized placeholders (`%s`) with tuple parameters.
 
 ---
 
-## H. Error Handling Flow
-
-### Layered Error Architecture
+## G. Error Handling Flow
 
 ```text
-HTTP Request
-     │
-     ▼
-[Security Dependencies]
-  ├── Invalid Basic Auth Credentials   ──► 401 Unauthorized ("WWW-Authenticate: Basic")
-  ├── Missing / Invalid JWT Signature  ──► 401 Unauthorized ("WWW-Authenticate: Bearer")
-  └── Revoked / Superseded Token (jti) ──► 401 Unauthorized ("Token revoked or no longer valid.")
-     │
-     ▼
-[Pydantic Request Validation]
-  └── Malformed JSON / Missing Field   ──► 422 Unprocessable Entity
-     │
-     ▼
-[Business Logic & Service Functions]
-  ├── Input Validation (ValueError)    ──► 400 Bad Request
-  ├── Duplicate Username (Unique)      ──► 400 Bad Request ("Username already exists.")
-  ├── Expired Guest Account (>24h)     ──► 401 Unauthorized (Login) / 400 Bad Request (Chat)
-  ├── Conversation Not Owned           ──► 400 Bad Request ("Conversation not found or does not belong to this user.")
-  ├── Groq API Failure / Rate Limit    ──► 400 Bad Request (Chat) / 500 Internal Error (Models)
-  └── Database Connection Error        ──► 500 Internal Error (Token) / 400 Bad Request
+Inbound HTTP Request
+  │
+  ├── FastAPI Security Dependencies (require_basic_auth / require_jwt)
+  │     └── Failure -> HTTP 401 Unauthorized (with WWW-Authenticate header)
+  │
+  ├── FastAPI / Pydantic Request Body Parsing
+  │     └── Validation failure -> HTTP 422 Unprocessable Entity
+  │
+  └── Service Functions Return {success: False, error: "..."}
+        ├── POST /token   -> HTTP 500 Internal Server Error
+        ├── GET /models   -> HTTP 500 Internal Server Error
+        ├── POST /login   -> HTTP 401 Unauthorized
+        ├── POST /signup  -> HTTP 400 Bad Request
+        ├── POST /chat    -> HTTP 400 Bad Request
+        ├── POST /chat/history -> HTTP 400 Bad Request
+        └── POST /chats   -> HTTP 400 Bad Request
 ```
 
----
-
-## I. Background and Scheduled Processes
-
-**No background workers, async jobs, or scheduled tasks are currently implemented.**
-
-- Account expiration (24 hours) is evaluated dynamically at query time using SQL (`created_at > NOW() - INTERVAL '24 hours'`).
-- Active JWT revocation is handled on write via the singleton row in `api_active_token`.
-- There are no scheduled database cleanup cron jobs, celery workers, or background queues.
+Specific error conditions handled in service modules:
+- `APIAuth/basic_auth.py`: Missing env config, empty credentials, `hmac.compare_digest` mismatch.
+- `APIAuth/generate_jwt.py` & `verify_jwt.py`: Missing `JWT_SECRET`, `< 32` byte secret, non-`HS256` algorithm, `ExpiredSignatureError`, `InvalidSignatureError`, `InvalidTokenError`, `PyJWTError`, or revoked `jti`.
+- `auth/signup.py`: Empty or `> 50` char username, `UniqueViolation` (`users_username_key`), `OperationalError`, `DataError`, `PsycopgError`.
+- `auth/login.py`: Invalid UUID format, missing user, expired account (`created_at <= NOW() - INTERVAL '24 hours'`), `ConnectionError`, `PsycopgError`.
+- `LLM/groq_connection.py` & `groq_chat.py`: Missing `GROQ_API_KEY` or `GROQ_CHAT_MODELS`, `AuthenticationError`, `RateLimitError`, `APIConnectionError`, `APIStatusError` (`groq_chat.py` also includes `"details": str(e)` in its internal return dict).
+- `chat/chat_service.py`: Missing fields, invalid UUIDs, user not found, expired 24-hour account, unowned/missing `chat_id`, `psycopg.Error`.
 
 ---
 
-## J. Flow Accuracy Rules — Verification Notes
+## H. Background and Scheduled Processes
 
-- All documented flows correspond directly to verified code in the `server/` directory.
-- Docker execution corresponds to `server/Dockerfile` using Python 3.14-slim, uv, and Uvicorn.
-- Render web service deployment serves the application at port 8000 with `/health` endpoint checks.
-- Dual-tier authentication logic matches `APIAuth/basic_auth.py`, `APIAuth/generate_jwt.py`, `APIAuth/token_database.py`, and `APIAuth/verify_jwt.py`.
-
+**None implemented.**
+- Guest account expiration (24 hours) is evaluated dynamically in SQL queries (`created_at > NOW() - INTERVAL '24 hours'`).
+- Single active JWT revocation occurs synchronously during `POST /token` via `ON CONFLICT (id) DO UPDATE` in `api_active_token`.

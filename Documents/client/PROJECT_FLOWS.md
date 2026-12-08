@@ -4,65 +4,50 @@
 
 ## A. Application Overview
 
-The Monarch AI Bot client is a single-page React application built with **React 19**, **Vite**, and **Ant Design**. It provides an interface for interacting with Monarch AI backend services.
-
-The frontend communicates with the backend REST API over HTTPS using JSON payloads and Bearer JWT authorization. It supports dynamic model selection, conversational history management, guest user registration and authentication, local session persistence, and Markdown rendering with code syntax highlighting.
+The Monarch AI Bot client is a React 19 single-page application bundled with Vite 8 and styled with Ant Design 6. There is no client-side URL router; view transitions between the authentication screen and the three-column workspace are driven by the `user` state inside `useAppState()` (`src/state.jsx`), while API requests are executed via `fetch` in `src/ControlPanel/Account/auth.js` and `src/ChatArea/chatApi.js`.
 
 ### High-Level Frontend Architecture Diagram
 
 ```mermaid
 flowchart TD
-    User["End User"]
-    Browser["Web Browser"]
-    App["App.jsx (Root View Switcher)"]
-    UseState["useAppState Hook (state.jsx)"]
-    LocalStorage["Browser localStorage (monarch_ai_session)"]
+    User["End User"] --> Browser["Web Browser"]
+    Browser --> Main["main.jsx (StrictMode)"]
+    Main --> App["App.jsx (View Switcher)"]
+    App --> State["useAppState Hook (state.jsx)"]
+    State <--> Storage[("localStorage<br/>'monarch_ai_session'")]
 
-    subgraph AuthView["Unauthenticated View"]
-        AuthScreen["AuthenticationScreen.jsx"]
-        CanvasBg["NetworkBackground.jsx (Canvas Animation)"]
-        Account["Account.jsx (Login & Signup Form)"]
-    end
+    App -->|"!user"| AuthView["AuthenticationScreen.jsx"]
+    AuthView --> Canvas["NetworkBackground (Canvas 2D)"]
+    AuthView --> Account["Account.jsx (Login / Signup)"]
+    Account --> AuthAPI["auth.js"]
 
-    subgraph WorkspaceView["Authenticated Workspace"]
-        Layout["Ant Design Workspace Layout"]
-        Sidebar["Sidebar.jsx (Conversations & Brand)"]
-        ChatArea["ChatArea.jsx (Markdown, Model Picker, Composer)"]
-        ControlPanel["ControlPanel.jsx (Profile & Expiration Info)"]
-    end
+    App -->|"user exists"| Workspace["Ant Design Workspace Layout"]
+    Workspace --> Sidebar["Sidebar.jsx"]
+    Workspace --> ChatArea["ChatArea.jsx"]
+    Workspace --> ControlPanel["ControlPanel.jsx"]
 
-    subgraph Services["Frontend API Services"]
-        AuthService["auth.js (signup, login, getAllChats, getChatHistory)"]
-        ChatService["chatApi.js (sendChatMessage, getAvailableModels)"]
-    end
+    Sidebar --> State
+    ChatArea --> State
+    ControlPanel --> State
+    State --> AuthAPI
+    State --> ChatAPI["chatApi.js"]
 
-    BackendAPI["Backend REST API (FastAPI)"]
-
-    User --> Browser
-    Browser --> App
-    App --> UseState
-    UseState <--> LocalStorage
-    App -->|No Active User| AuthView
-    AuthScreen --> CanvasBg
-    AuthScreen --> Account
-    Account --> AuthService
-
-    App -->|Active User| WorkspaceView
-    WorkspaceView --> Sidebar
-    WorkspaceView --> ChatArea
-    WorkspaceView --> ControlPanel
-    Sidebar --> AuthService
-    ChatArea --> ChatService
-    ChatArea --> AuthService
-    ControlPanel --> UseState
-
-    AuthService -->|HTTPS + Bearer JWT| BackendAPI
-    ChatService -->|HTTPS + Bearer JWT| BackendAPI
+    AuthAPI -->|"HTTPS + Bearer JWT"| Backend["Backend REST API"]
+    ChatAPI -->|"HTTPS + Bearer JWT"| Backend
 ```
 
 ---
 
-## B. Application Initialization and Session Restoration Flow
+## B. Application Initialization and Session Restoration
+
+1. `index.html` loads `/src/main.jsx`, which mounts `<App />` inside `<StrictMode>` at `#root`.
+2. `App()` invokes `useAppState()`, which calls `getSavedSession()` once via `useState(getSavedSession)`:
+   - Reads `localStorage.getItem("monarch_ai_session")`.
+   - Restores `user`, `selectedChatId`, and `selectedModel` (defaulting `selectedModel` to `"openai/gpt-oss-20b"`).
+3. `useAppState()` runs its mount `useEffect` to fetch available models via `getAvailableModels(controller.signal)`:
+   - If the currently selected model is not in `response.models`, it falls back to `"openai/gpt-oss-20b"` (if available) or `allModels[0].id`.
+4. Whenever `[user, selectedChatId, selectedModel]` changes, a `useEffect` persists the session object to `localStorage` (or removes `monarch_ai_session` when `user` is falsy).
+5. When `user?.user_uuid` is present, a `useEffect` schedules `getAllChats(user.user_uuid, controller.signal)` inside `setTimeout(..., 0)` so React StrictMode's initial mount/unmount cycle resolves cleanly before firing the request.
 
 ```mermaid
 sequenceDiagram
@@ -75,110 +60,101 @@ sequenceDiagram
     participant AuthAPI as auth.js
     participant Backend as Backend API
 
-    Browser->>Main: Loads index.html & executes main.jsx
-    Main->>App: Mounts <App /> inside StrictMode
-    App->>Hook: Invokes useAppState()
+    Browser->>Main: Load index.html & mount #root
+    Main->>App: Render <App />
+    App->>Hook: useAppState()
     Hook->>Storage: getSavedSession() reads 'monarch_ai_session'
-    alt Valid Saved Session Exists
-        Storage-->>Hook: { user, selectedChatId, selectedModel }
-        Hook->>Hook: Initializes user, selectedChatId, selectedModel state
-    else No Saved Session
-        Storage-->>Hook: null / empty
-        Hook->>Hook: Initializes user = null, selectedModel = "openai/gpt-oss-20b"
-    end
+    Storage-->>Hook: { user, selectedChatId, selectedModel } or {}
 
-    par Parallel: Fetch Available Models
+    par Mount Effect: Load Models
         Hook->>ChatAPI: getAvailableModels(signal)
-        ChatAPI->>Backend: GET /models (Authorization: Bearer <token>)
+        ChatAPI->>Backend: GET /models (Bearer JWT)
         Backend-->>ChatAPI: { success: true, models: [...] }
-        ChatAPI-->>Hook: models list
-        Hook->>Hook: Updates availableModels & ensures selectedModel is valid
-    and Parallel: Fetch Conversations (if user signed in)
-        opt If user exists in session
-            Hook->>AuthAPI: getAllChats(user.user_uuid, signal)
+        ChatAPI-->>Hook: models array
+        Hook->>Hook: Validate selectedModel or fallback
+    and User Effect: Load Conversations (if user exists)
+        opt user?.user_uuid present
+            Hook->>AuthAPI: getAllChats(user.user_uuid, signal) (after setTimeout 0)
             AuthAPI->>Backend: POST /chats { user_uuid }
             Backend-->>AuthAPI: { success: true, conversations: [...] }
-            AuthAPI-->>Hook: conversations list
-            Hook->>Hook: Updates conversations state
+            AuthAPI-->>Hook: setConversations(...)
         end
     end
 
-    alt User is null
-        App-->>Browser: Renders <AuthenticationScreen><Account /></AuthenticationScreen>
-    else User is present
-        App-->>Browser: Renders <Layout> [Sidebar, ChatArea, ControlPanel]
+    alt !user
+        App-->>Browser: Render <AuthenticationScreen><Account /></AuthenticationScreen>
+    else user present
+        App-->>Browser: Render Workspace Layout (Sidebar, ChatArea, ControlPanel)
     end
 ```
 
 ---
 
-## C. Guest Authentication Flows (Signup and Login)
+## C. Authentication Interface & Guest Auth Flows
 
-### 1. Guest Registration Flow
+### Interactive Particle Canvas (`AuthenticationScreen.jsx`)
+- `NetworkBackground` initializes a 2D canvas sized to `screenRef.current` with `devicePixelRatio` capped at `2` and `35` to `110` nodes (`Math.floor(area / 14000)`).
+- `AuthenticationScreen` handles `onPointerMove` and `onPointerLeave` by dispatching custom DOM events (`"auth-pointer-move"` and `"auth-pointer-leave"`) to `.auth-network-canvas`.
+- Nodes connect to each other within `155px` and highlight toward the pointer within `230px`. Motion stops when `prefers-reduced-motion: reduce` matches.
+
+### Guest Signup and Login (`Account.jsx` & `auth.js`)
 
 ```mermaid
 sequenceDiagram
     participant User
     participant Account as Account.jsx
     participant AuthAPI as auth.js
-    participant Backend as Backend API (POST /signup)
+    participant Backend as Backend API
     participant Hook as useAppState (state.jsx)
-    participant Storage as localStorage
 
-    User->>Account: Inputs username & clicks "Create Account"
-    Account->>Account: Validates non-empty trimmed username
-    Account->>Account: Sets loading = true, clears prior errors
+    Note over User,Backend: Guest Signup Mode
+    User->>Account: Enter username & submit
     Account->>AuthAPI: signup(username)
-    AuthAPI->>AuthAPI: Checks pendingSignups map (prevents duplicates)
-    AuthAPI->>Backend: POST /signup { username } with Bearer JWT
-    alt Signup Error (duplicate username, length > 50, server error)
-        Backend-->>AuthAPI: 400 Bad Request { detail: "Username already exists." }
-        AuthAPI-->>Account: Throws Error
-        Account->>Account: Sets loading = false, displays <Alert type="error" />
-    else Signup Succeeded
-        Backend-->>AuthAPI: 200 OK { success: true, user: { user_uuid, username, created_at } }
-        AuthAPI-->>Account: Returns user payload
-        Account->>Account: Stores userUUID in state
-        Account->>Account: Displays UUID copy container & success alert
-        User->>Account: Clicks "Copy" button
-        Account->>Account: navigator.clipboard.writeText(userUUID) & sets copied = true
+    AuthAPI->>AuthAPI: Check pendingSignups map & 15s AbortController
+    AuthAPI->>Backend: POST /signup { username } (Bearer JWT)
+    alt Error (400 / Network / Timeout)
+        Backend-->>AuthAPI: Error response
+        AuthAPI-->>Account: Rejects with Error
+        Account->>Account: Render <Alert type="error" />
+    else 200 OK
+        Backend-->>AuthAPI: { success: true, user: { user_uuid, username, created_at } }
+        AuthAPI-->>Account: User object
+        Account->>Account: Store userUUID, show UUID copy field & success alert
+        User->>Account: Click Copy -> navigator.clipboard.writeText(userUUID)
     end
-```
 
-### 2. Guest Login Flow
-
-```mermaid
-sequenceDiagram
-    participant User
-    participant Account as Account.jsx
-    participant AuthAPI as auth.js
-    participant Backend as Backend API (POST /login)
-    participant App as App.jsx
-    participant Hook as useAppState (state.jsx)
-    participant Storage as localStorage
-
-    User->>Account: Inputs username, userUUID & clicks "Login"
-    Account->>Account: Validates input fields, sets loading = true
-    Account->>AuthAPI: login(username, user_uuid)
-    AuthAPI->>AuthAPI: Checks pendingLogins map
-    AuthAPI->>Backend: POST /login { username, user_uuid } with Bearer JWT
-    alt Login Error (invalid credentials or expired >24h)
-        Backend-->>AuthAPI: 401 Unauthorized { detail: "Account expired..." }
-        AuthAPI-->>Account: Throws Error
-        Account->>Account: Displays error Alert, loading = false
-    else Login Succeeded
-        Backend-->>AuthAPI: 200 OK { success: true, user: { user_uuid, username, created_at } }
-        AuthAPI-->>Account: Returns user object
+    Note over User,Backend: Guest Login Mode
+    User->>Account: Enter username + userUUID & submit
+    Account->>AuthAPI: login(username, userUUID)
+    AuthAPI->>AuthAPI: Check pendingLogins map & 15s AbortController
+    AuthAPI->>Backend: POST /login { username, user_uuid } (Bearer JWT)
+    alt Error (401 Invalid or Expired >24h)
+        Backend-->>AuthAPI: 401 Unauthorized
+        AuthAPI-->>Account: Rejects with Error
+        Account->>Account: Render <Alert type="error" />
+    else 200 OK
+        Backend-->>AuthAPI: { success: true, user: { user_uuid, username, created_at } }
+        AuthAPI-->>Account: User object
         Account->>Hook: onAuthenticated(user) -> handleAuthenticated(user)
-        Hook->>Hook: Sets user state, resets conversation states
-        Hook->>Storage: useEffect persists session to 'monarch_ai_session'
-        App->>App: Re-evaluates user !== null -> switches to Workspace Layout
+        Hook->>Hook: Update user state & persist to localStorage
     end
 ```
 
 ---
 
-## D. Chat Interaction and Message Flow
+## D. Chat Interaction, Model Selection & Markdown Rendering
+
+1. **Model Selection (`ChatArea.jsx` & `state.jsx`)**:
+   - `ChatArea` maps `availableModels` to `<Select options={modelOptions} showSearch optionFilterProp="label" />`.
+   - Selecting a model invokes `onModelChange` (`setSelectedModel`), which updates `localStorage`.
+2. **Message Submission (`ChatArea.jsx` -> `state.jsx` -> `chatApi.js`)**:
+   - Pressing `Enter` (without `Shift`) or clicking the Send button runs `handleSendMessage()` in `ChatArea.jsx`.
+   - Guards prevent sending if `message.trim()` is empty or if `sending`, `loading`, `modelsLoading`, or `!selectedModel` is true.
+   - `useAppState.handleSendMessage(message)` sets `sending = true` and calls `sendChatMessage({ user_uuid, chat_id, model, message })` (30s timeout).
+   - On success, `state.jsx` normalizes `chat_id` and `answer`, updates `selectedChatId` if a new conversation was created, appends `{ question, answer, model, created_at }` to `chatHistory`, and refreshes `getAllChats(currentUser.user_uuid)`.
+   - `ChatArea.jsx` clears the `TextArea` only when `onSend()` does not return `false`.
+3. **Markdown Rendering (`ChatArea.jsx`)**:
+   - Assistant answers are rendered with `<ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>` using `highlight.js/styles/github-dark.css` and `target="_blank" rel="noopener noreferrer"` on links.
 
 ```mermaid
 sequenceDiagram
@@ -189,152 +165,59 @@ sequenceDiagram
     participant AuthAPI as auth.js
     participant Backend as Backend API
 
-    User->>ChatArea: Types message into TextArea and presses Enter / clicks Send
-    ChatArea->>ChatArea: handleSendMessage() validates message.trim()
+    User->>ChatArea: Type prompt & press Enter / click Send
     ChatArea->>Hook: onSend(cleanMessage) -> handleSendMessage(message)
-    Hook->>Hook: Sets sending = true, clears sendingError
-
+    Hook->>Hook: Set sending = true, clear errors
     Hook->>ChatAPI: sendChatMessage({ user_uuid, chat_id, model, message })
-    ChatAPI->>Backend: POST /chat { user_uuid, chat_id, model, message }
-    alt Request Failure (HTTP error or connection timeout)
-        Backend-->>ChatAPI: Error response (e.g. 400 Bad Request)
+    ChatAPI->>Backend: POST /chat (Bearer JWT, 30s timeout)
+
+    alt HTTP 401 or 403
+        Backend-->>ChatAPI: 401 / 403
+        ChatAPI-->>Hook: Error with error.status
+        Hook->>Hook: handleSessionExpired() clears localStorage & user
+    else Other Error
+        Backend-->>ChatAPI: Error response
         ChatAPI-->>Hook: Throws Error
-        Hook->>Hook: Sets sendingError = error.message, sending = false
-        Hook-->>ChatArea: Returns false (preserves typed text in composer)
-    else Request Succeeded
-        Backend-->>ChatAPI: 200 OK { success: true, chat_id, question, answer, model, usage }
-        ChatAPI-->>Hook: Returns response data
-        opt If currentChatId was null (new thread created)
+        Hook->>Hook: Set sendingError, return false (input preserved)
+    else 200 OK
+        Backend-->>ChatAPI: { success, chat_id, question, answer, model, usage }
+        ChatAPI-->>Hook: Response payload
+        opt currentChatId !== returnedChatId
             Hook->>Hook: setSelectedChatId(returnedChatId)
         end
-        Hook->>Hook: Appends newMessage { question, answer, model, created_at } to chatHistory
-        Hook->>AuthAPI: getAllChats(user.user_uuid)
+        Hook->>Hook: Append newMessage to chatHistory
+        Hook->>AuthAPI: getAllChats(user_uuid)
         AuthAPI->>Backend: POST /chats { user_uuid }
-        Backend-->>AuthAPI: Updated conversations list
-        AuthAPI-->>Hook: Updated conversations
-        Hook->>Hook: setConversations(updatedConversations)
-        Hook->>Hook: Sets sending = false
-        Hook-->>ChatArea: Returns true
-        ChatArea->>ChatArea: Clears composer input (setMessage(""))
-        ChatArea->>ChatArea: Renders assistant markdown bubble with syntax highlighting
+        Backend-->>AuthAPI: Updated conversations
+        AuthAPI-->>Hook: setConversations(conversations)
+        Hook->>Hook: Set sending = false, return true
+        ChatArea->>ChatArea: Clear TextArea & render Markdown reply
     end
 ```
 
 ---
 
-## E. Conversation Navigation and History Retrieval
+## E. Conversation Navigation & History Flow
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant Sidebar as Sidebar.jsx
-    participant Hook as useAppState (state.jsx)
-    participant AuthAPI as auth.js
-    participant Backend as Backend API
-    participant ChatArea as ChatArea.jsx
-
-    Note over User,ChatArea: Case 1: Switching to an existing conversation
-    User->>Sidebar: Clicks a conversation item in the menu
-    Sidebar->>Hook: onSelectChat(chatId) -> handleSelectChat(chatId)
-    Hook->>Hook: setSelectedChatId(chatId)
-    Hook->>Hook: useEffect triggers on selectedChatId change
-    Hook->>Hook: Sets historyLoading = true, clears chatHistory
-    Hook->>AuthAPI: getChatHistory(user_uuid, selectedChatId, signal)
-    AuthAPI->>Backend: POST /chat/history { user_uuid, chat_id }
-    Backend-->>AuthAPI: { success: true, history: [...] }
-    AuthAPI-->>Hook: history list
-    Hook->>Hook: setChatHistory(history), historyLoading = false
-    Hook-->>ChatArea: Passes updated messages prop
-    ChatArea->>ChatArea: Renders chronological user and assistant message pairs
-
-    Note over User,ChatArea: Case 2: Creating a new conversation
-    User->>Sidebar: Clicks "+ New Chat" button
-    Sidebar->>Hook: onNewChat() -> handleNewChat()
-    Hook->>Hook: setSelectedChatId(null), setChatHistory([])
-    Hook-->>ChatArea: Passes chatTitle = null, messages = []
-    ChatArea->>ChatArea: Renders Welcome Screen with suggestion cards
-```
+- **Existing Conversation (`Sidebar.jsx`)**: Clicking a menu item calls `handleSelectChat(key)`. `useAppState` detects `selectedChatId` changes in a `useEffect`, sets `historyLoading = true`, and calls `getChatHistory(user.user_uuid, selectedChatId, controller.signal)` (`POST /chat/history`).
+- **New Conversation (`Sidebar.jsx`)**: Clicking `New Chat` calls `handleNewChat()`, resetting `selectedChatId = null` and `chatHistory = []`. When both `!chatTitle` and `messages.length === 0`, `ChatArea` renders the welcome screen with four static suggestion cards.
 
 ---
 
-## F. Model Selection Flow
+## F. Logout and Session Expiration Handling
 
-```mermaid
-sequenceDiagram
-    participant Hook as useAppState (state.jsx)
-    participant ChatAPI as chatApi.js
-    participant Backend as Backend API
-    participant ChatArea as ChatArea.jsx
-    participant User
-
-    Note over Hook,Backend: Model Catalog Discovery on App Mount
-    Hook->>ChatAPI: getAvailableModels(signal)
-    ChatAPI->>Backend: GET /models (Authorization: Bearer <token>)
-    Backend-->>ChatAPI: { success: true, models: [{ id, ... }] }
-    ChatAPI-->>Hook: models array
-    Hook->>Hook: setAvailableModels(allModels)
-    Hook->>Hook: Validates whether selectedModel exists in allModels
-    opt If saved model not in returned list
-        Hook->>Hook: Falls back to default ("openai/gpt-oss-20b") or allModels[0].id
-    end
-    Hook-->>ChatArea: availableModels, selectedModel, modelsLoading = false
-    ChatArea->>ChatArea: Maps models to Select options { value: id, label: id }
-
-    Note over User,ChatArea: User Changes Selected Model
-    User->>ChatArea: Opens Select dropdown and selects a different model
-    ChatArea->>Hook: onModelChange(newModelId) -> setSelectedModel(newModelId)
-    Hook->>Hook: Updates selectedModel in state
-    Hook->>Hook: useEffect updates 'monarch_ai_session' in localStorage
-```
+- **Manual Logout (`ControlPanel.jsx` -> `state.jsx`)**: Clicking `Logout` calls `handleLogout()`, removing `monarch_ai_session` from `localStorage`, clearing `user`, `conversations`, `selectedChatId`, `chatHistory`, and errors, and resetting `selectedModel` to `"openai/gpt-oss-20b"`.
+- **Automatic Session Expiration (`state.jsx`)**: If `getAllChats`, `getChatHistory`, or `sendChatMessage` fails with HTTP `401` or `403` (`isAuthenticationError(error)`), `handleSessionExpired()` removes `monarch_ai_session` and resets `user` to `null`, returning the UI to `<AuthenticationScreen>`.
 
 ---
 
-## G. Logout and Session Expiration Handling
+## G. Error Handling and Loading States
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant ControlPanel as ControlPanel.jsx
-    participant Hook as useAppState (state.jsx)
-    participant Storage as localStorage
-    participant App as App.jsx
-
-    Note over User,App: Manual Logout
-    User->>ControlPanel: Clicks "Logout" button
-    ControlPanel->>Hook: onLogout() -> handleLogout()
-    Hook->>Storage: localStorage.removeItem('monarch_ai_session')
-    Hook->>Hook: Resets user = null, conversations = [], selectedChatId = null, chatHistory = []
-    Hook->>Hook: Resets selectedModel to default
-    App->>App: Detects user is null -> Renders <AuthenticationScreen>
-
-    Note over User,App: Automatic Session Expiration (401 / 403 API Response)
-    Note over Hook,App: Any API call (chats, history, or chat) receives HTTP 401 or 403
-    Hook->>Hook: isAuthenticationError(error) detects 401/403
-    Hook->>Hook: handleSessionExpired()
-    Hook->>Storage: localStorage.removeItem('monarch_ai_session')
-    Hook->>Hook: Resets user = null and all conversation state
-    App->>App: Detects user is null -> Renders <AuthenticationScreen> with login prompt
-```
-
----
-
-## H. Error Handling and UI States
-
-| Scenario | Originating Service | Catch & Handle Location | UI Presentation | User Recovery Action |
-|---|---|---|---|---|
-| **Network Timeout (>15s / >30s)** | `auth.js` / `chatApi.js` | `AbortController` timeout timer | Ant Design Alert (`type="error"`) or chat composer error banner | User can retry request |
-| **Duplicate In-flight Request** | `auth.js` | `pendingSignups` / `pendingLogins` Map | Throws Error: `"Request is already in progress"` | Request throttling prevents redundant submissions |
-| **Expired 24-Hour Account** | Backend API (401 response) | `useAppState.handleSessionExpired()` | Clears session, resets UI to `<AuthenticationScreen>` | User creates new guest account or logs into active account |
-| **Invalid Credentials on Login** | Backend API (401 response) | `Account.jsx` `handleSubmit()` | Ant Design Alert (`type="error"`): `"Invalid username or UUID."` | User re-enters credentials |
-| **Model Fetch Failure** | `getAvailableModels()` | `useAppState` models effect | Error text beneath model selector; selector disabled | User can refresh or rely on default model |
-| **Message Send Failure** | `sendChatMessage()` | `ChatArea.jsx` `handleSendMessage()` | Error banner in ChatArea; message text preserved in composer | User reviews error and clicks Send again |
-
----
-
-## I. Verification Notes
-
-- All flows traced directly from verified source files in `client/src/`.
-- Interactive particle canvas matches `AuthenticationScreen.jsx` Canvas 2D implementation with custom pointer event dispatch.
-- Dynamic markdown formatting uses `react-markdown` with `remark-gfm` and `rehype-highlight` configured for GitHub Dark syntax styles.
-- Session persistence uses standard HTML5 `localStorage` under the key `monarch_ai_session`.
-
+| Scenario | Source / Trigger | Client Handling | UI Presentation |
+|---|---|---|---|
+| **Missing Env Config** | `!API_BASE_URL \|\| !API_TOKEN` in `auth.js` / `chatApi.js` | Throws `"API configuration is missing"` | Alert in `Account.jsx` or error banner in `ChatArea.jsx` |
+| **Duplicate In-Flight Auth/Chats** | `pendingSignups`, `pendingLogins`, `pendingChatRequests` Maps | Immediately rejects with `"is already in progress"` | Prevents duplicate concurrent submissions |
+| **Request Timeout** | `AbortController` (`15s` in `auth.js`, `30s` in `chatApi.js`) | Throws `"request timed out"` | Error alert or message banner |
+| **401 / 403 on Workspace Calls** | `isAuthenticationError(error)` in `state.jsx` | Invokes `handleSessionExpired()` | Clears session and returns to login screen |
+| **Model Fetch Failure** | `getAvailableModels()` error in `state.jsx` | Sets `modelsError`, disables `<Select>` | Displays `modelsError` under model selector |
+| **Loading States** | `chatsLoading`, `historyLoading`, `sending`, `modelsLoading` | Disables conflicting actions and inputs | Shows `"Loading conversations..."`, `"Loading conversation..."`, `"Monarch AI is thinking..."`, or `"Loading models..."` |

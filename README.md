@@ -29,7 +29,7 @@ To provide a lightweight, privacy-focused, and seamlessly deployable AI assistan
 | **Backend** | Single active token enforcement (automatic revocation of older tokens) | ✅ Implemented |
 | **Backend** | Guest user registration (`POST /signup`) | ✅ Implemented |
 | **Backend** | Guest user authentication with 24-hour expiration window (`POST /login`) | ✅ Implemented |
-| **Backend** | Multi-model catalog discovery via Groq (`GET /models`) | ✅ Implemented |
+| **Backend** | Configured active model catalog via Groq (`GET /models` + `GROQ_CHAT_MODELS`) | ✅ Implemented |
 | **Backend** | Conversational chat with context memory & Groq completions (`POST /chat`) | ✅ Implemented |
 | **Backend** | Message persistence & thread tracking in Neon PostgreSQL | ✅ Implemented |
 | **Backend** | Conversation history retrieval (`POST /chat/history`) | ✅ Implemented |
@@ -54,7 +54,7 @@ To provide a lightweight, privacy-focused, and seamlessly deployable AI assistan
 ### Backend Capabilities
 - **Dual-Tier Authentication**: Protects API access with HTTP Basic Auth and single-active JWT tokens stored in Neon PostgreSQL, while scoping user activity to 24-hour guest accounts.
 - **Groq LLM Integration**: Multi-model chat completion powered by Groq SDK with custom system persona and token-efficient instruction formatting.
-- **Dynamic Model Catalog**: Fetches real-time active models directly from Groq API.
+- **Configured Model Catalog**: Fetches active models from Groq API and filters/orders them using the `GROQ_CHAT_MODELS` environment variable (with `server/test_groq_models.py` to test candidate model IDs).
 - **Relational Data Persistence**: Stores users, conversations, messages, and active tokens in Neon PostgreSQL via direct parameterized SQL with `psycopg 3`.
 - **Docker & Cloud Ready**: Production-ready `Dockerfile` using lightweight `python:3.14-slim` and `uv` package manager.
 
@@ -142,7 +142,7 @@ flowchart TB
 ```text
 monarch-AI-Bot/
 ├── client/                      # Frontend React application
-│   ├── public/                  # Static assets
+│   ├── public/                  # Static assets (monarch-logo.png)
 │   ├── src/                     # Source components, hooks, and services
 │   │   ├── assets/              # Logos and graphics
 │   │   ├── Auth/                # Authentication screen & canvas animation
@@ -154,7 +154,9 @@ monarch-AI-Bot/
 │   │   └── state.jsx            # useAppState central hook
 │   ├── .env                     # Frontend environment variables
 │   ├── package.json             # NPM dependencies & scripts
-│   └── vite.config.js           # Vite configuration
+│   ├── vite.config.js           # Vite configuration
+│   ├── PROJECT_FLOWS.md         # Client execution flows & sequence diagrams
+│   └── PROJECT_STRUCTURE.md     # Client technical structure & inventory
 │
 ├── server/                      # Backend FastAPI application
 │   ├── APIAuth/                 # HTTP Basic Auth & active JWT database verification
@@ -166,16 +168,20 @@ monarch-AI-Bot/
 │   ├── Dockerfile               # Container build definition
 │   ├── main.py                  # FastAPI entry point & API routes
 │   ├── pyproject.toml           # Python dependencies & metadata
-│   └── uv.lock                  # Pinned Python lockfile
+│   ├── test_groq_models.py      # Standalone CLI script to test active Groq models
+│   ├── uv.lock                  # Pinned Python lockfile
+│   ├── PROJECT_FLOWS.md         # Server execution flows & sequence diagrams
+│   └── PROJECT_STRUCTURE.md     # Server technical structure & inventory
 │
-├── Documents/                   # Project documentation
-│   ├── client/                  # Client technical documentation
-│   │   ├── PROJECT_FLOWS.md     # Detailed frontend execution traces & diagrams
-│   │   └── PROJECT_STRUCTURE.md # Frontend technical component inventory
-│   ├── server/                  # Server technical documentation
-│   │   ├── PROJECT_FLOWS.md     # Detailed backend execution traces & diagrams
-│   │   └── PROJECT_STRUCTURE.md # Backend technical component inventory
-│   └── PROMPT.md                # Documentation maintenance prompt
+├── Documents/                   # Project documentation & prompts
+│   ├── client/                  # Client reference documentation
+│   │   ├── PROJECT_FLOWS.md     # Client execution traces & diagrams
+│   │   └── PROJECT_STRUCTURE.md # Client component inventory
+│   ├── server/                  # Server reference documentation
+│   │   ├── PROJECT_FLOWS.md     # Server execution traces & diagrams
+│   │   └── PROJECT_STRUCTURE.md # Server component inventory
+│   ├── PROMPT.md                # Documentation execution prompt
+│   └── PROMPT-PUBLISH.md        # Public documentation generation prompt
 │
 └── README.md                    # Root project documentation
 ```
@@ -228,6 +234,7 @@ Create a `.env` file in the `server/` directory:
 |---|---|---|
 | `DATABASE_URL` | Yes | PostgreSQL connection URI (Neon connection string with SSL) |
 | `GROQ_API_KEY` | Yes | Groq API Key for LLM chat inference |
+| `GROQ_CHAT_MODELS` | Yes | Comma-separated list of Groq model IDs exposed by `GET /models` |
 | `API_AUTH_USERNAME` | Yes | Username for HTTP Basic Auth token generation |
 | `API_AUTH_PASSWORD` | Yes | Password for HTTP Basic Auth token generation |
 | `JWT_SECRET` | Yes | Secret key (minimum 32 bytes) for signing and verifying JWTs |
@@ -237,6 +244,7 @@ Example `server/.env`:
 ```ini
 DATABASE_URL=postgresql://user:password@ep-host.neon.tech/neondb?sslmode=require
 GROQ_API_KEY=gsk_your_groq_api_key_here
+GROQ_CHAT_MODELS=openai/gpt-oss-20b,llama-3.3-70b-versatile
 API_AUTH_USERNAME=admin
 API_AUTH_PASSWORD=SuperSecretPassword123!
 JWT_SECRET=super-secret-key-that-is-at-least-32-bytes-long!
@@ -321,7 +329,7 @@ The backend is configured for deployment on **Render** as a Docker Web Service:
 |---|---|---|---|
 | `GET` | `/health` | Public | Server uptime and health verification |
 | `POST` | `/token` | HTTP Basic Auth | Authenticate API client and generate active JWT token |
-| `GET` | `/models` | Bearer JWT | Retrieve active Groq LLM model catalog |
+| `GET` | `/models` | Bearer JWT | Retrieve configured active Groq LLM model catalog |
 | `POST` | `/signup` | Bearer JWT | Register a new guest user |
 | `POST` | `/login` | Bearer JWT | Authenticate guest user (enforces 24-hour validity) |
 | `POST` | `/chat` | Bearer JWT | Send conversation message and receive LLM response |
@@ -377,12 +385,12 @@ CREATE TABLE IF NOT EXISTS messages (
 For exhaustive technical flows, complete inventories, and sequence diagrams:
 
 ### Server Documentation
-- **[Documents/server/PROJECT_STRUCTURE.md](Documents/server/PROJECT_STRUCTURE.md)**: Server file tree, function-level breakdown, database schema, and endpoint listings.
-- **[Documents/server/PROJECT_FLOWS.md](Documents/server/PROJECT_FLOWS.md)**: Server execution traces, authentication layers, sequence diagrams, and error handling architecture.
+- **[server/PROJECT_STRUCTURE.md](server/PROJECT_STRUCTURE.md)**: Server file tree, function-level breakdown, database schema, and endpoint listings.
+- **[server/PROJECT_FLOWS.md](server/PROJECT_FLOWS.md)**: Server execution traces, authentication layers, sequence diagrams, and error handling architecture.
 
 ### Client Documentation
-- **[Documents/client/PROJECT_STRUCTURE.md](Documents/client/PROJECT_STRUCTURE.md)**: Client file tree, component breakdown, React hooks, API services, and dependencies.
-- **[Documents/client/PROJECT_FLOWS.md](Documents/client/PROJECT_FLOWS.md)**: Client execution traces, authentication flows, session persistence, message sending, and UI states.
+- **[client/PROJECT_STRUCTURE.md](client/PROJECT_STRUCTURE.md)**: Client file tree, component breakdown, React hooks, API services, and dependencies.
+- **[client/PROJECT_FLOWS.md](client/PROJECT_FLOWS.md)**: Client execution traces, authentication flows, session persistence, message sending, and UI states.
 
 ---
 
