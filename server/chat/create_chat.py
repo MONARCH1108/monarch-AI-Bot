@@ -1,13 +1,20 @@
+import time
 from auth.database import get_db_connection
 import psycopg
+from utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 def create_chat(user_uuid: str):
+    start_time = time.perf_counter()
+    logger.info("Creating new conversation | user_uuid=%s", user_uuid)
     try:
         if not user_uuid:
             raise ValueError("User UUID is required")
-
+        logger.debug("Establishing database connection for conversation creation")
         with get_db_connection() as connection:
             with connection.cursor() as cursor:
+                logger.debug("Executing conversation creation query | user_uuid=%s", user_uuid)
                 cursor.execute(
                     """
                     INSERT INTO conversations (user_uuid)
@@ -16,9 +23,9 @@ def create_chat(user_uuid: str):
                     """,
                     (user_uuid,)
                 )
-
                 chat = cursor.fetchone()
-
+                elapsed_time = time.perf_counter() - start_time
+                logger.info("Conversation created successfully | user_uuid=%s | chat_id=%s | duration=%.3fs", user_uuid, chat[0], elapsed_time)
                 return {
                     "success": True,
                     "chat": {
@@ -29,19 +36,19 @@ def create_chat(user_uuid: str):
                         "updated_at": chat[4].isoformat()
                     }
                 }
-
     except ValueError as e:
+        logger.warning("Conversation creation validation failed | user_uuid=%s | error=%s", user_uuid, e)
         return {"success": False, "error": str(e)}
-
     except psycopg.Error as e:
+        logger.exception("Database error while creating conversation | user_uuid=%s", user_uuid)
         return {"success": False, "error": f"Database error: {e}"}
-
     except Exception as e:
+        logger.exception("Unexpected error while creating conversation | user_uuid=%s", user_uuid)
         return {"success": False, "error": str(e)}
 
 if __name__ == "__main__":
     import json
-
+    logger.info("Running standalone conversation creation tests")
     test_cases = [
         {
             "test": "Valid UUID",
@@ -60,10 +67,7 @@ if __name__ == "__main__":
             "user_uuid": ""
         }
     ]
-
     for test in test_cases:
         print(f"\n--- {test['test']} ---")
-
         response = create_chat(test["user_uuid"])
-
         print(json.dumps(response, indent=4))
