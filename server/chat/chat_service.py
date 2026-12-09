@@ -1,13 +1,15 @@
+import logging
 from uuid import UUID
-
 import psycopg
-
 from auth.database import get_db_connection
 from chat.create_chat import create_chat
 from chat.get_history import get_chat_history
 from chat.save_message import save_message
 from LLM.groq_chat import groq_chat
+from memory.retrieve import retrieve_memories
+from memory.store import store_chat_exchange
 
+logger = logging.getLogger(__name__)
 
 def chat_service(
     user_uuid: str,
@@ -103,11 +105,37 @@ def chat_service(
 
         history = history_response["history"]
 
-        # 6. Generate response using Groq
+        # 6. Retrieve relevant long-term memories
+        memory_context = []
+
+        try:
+            memory_response = retrieve_memories(
+                user_uuid=user_uuid,
+                query=message,
+                n_results=5,
+                min_similarity=0.50
+            )
+
+            memory_context = memory_response["results"]
+
+            logger.info(
+                "Retrieved %d relevant memories for user %s",
+                len(memory_context),
+                user_uuid
+            )
+
+        except Exception:
+            logger.exception(
+                "Memory retrieval failed for user %s",
+                user_uuid
+            )
+
+        # 7. Generate response using Groq
         llm_response = groq_chat(
             model=model,
             message=message,
-            history=history
+            history=history,
+            memory_context=memory_context
         )
 
         if not llm_response["success"]:
@@ -116,7 +144,7 @@ def chat_service(
         answer = llm_response["message"]
         actual_model = llm_response["model"]
 
-        # 7. Save the new question-answer pair
+        # 8. Save the new question-answer pair in Neon
         save_response = save_message(
             user_uuid=user_uuid,
             chat_id=chat_id,
@@ -128,7 +156,28 @@ def chat_service(
         if not save_response["success"]:
             return save_response
 
-        # 8. Return the complete response
+        # 9. Store the exchange in MemPalace
+        try:
+            drawer_id = store_chat_exchange(
+                user_uuid=user_uuid,
+                chat_id=chat_id,
+                user_message=message,
+                assistant_response=answer
+            )
+
+            logger.info(
+                "Conversation memory stored successfully. Drawer ID: %s",
+                drawer_id
+            )
+
+        except Exception:
+            logger.exception(
+                "Memory storage failed for user %s and chat %s",
+                user_uuid,
+                chat_id
+            )
+
+        # 10. Return the complete response
         return {
             "success": True,
             "user_uuid": user_uuid,
@@ -152,6 +201,8 @@ def chat_service(
         }
 
     except Exception as e:
+        logger.exception("Unexpected chat service error")
+
         return {
             "success": False,
             "error": f"Unexpected error: {e}"
@@ -160,6 +211,8 @@ def chat_service(
 
 if __name__ == "__main__":
     import json
+
+    logging.basicConfig(level=logging.INFO)
 
     response = chat_service(
         user_uuid="13a6aaf9-a69a-4b4c-915b-cd80093552dd",

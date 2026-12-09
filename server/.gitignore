@@ -11,3 +11,7 @@ __pycache__/
 .ruff_cache/
 
 .DS_Store
+
+/mempalace_data
+/mempalace_data/pgvector_backend.json
+/mempalace_data/mempalace_embedder.json
