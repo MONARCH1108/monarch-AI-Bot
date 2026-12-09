@@ -11,6 +11,11 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 ENV PYTHONUNBUFFERED=1
 ENV UV_COMPILE_BYTECODE=1
 ENV UV_LINK_MODE=copy
+ENV PYTHONDONTWRITEBYTECODE=1
+
+# MemPalace configuration
+ENV MEMPALACE_BACKEND=pgvector
+ENV MEMPALACE_EMBEDDING_MODEL=minilm
 
 # Copy dependency files
 COPY pyproject.toml uv.lock ./
@@ -23,6 +28,9 @@ COPY . .
 
 # Activate virtual environment
 ENV PATH="/app/.venv/bin:$PATH"
+
+# Create runtime directory for MemPalace configuration
+RUN mkdir -p /app/mempalace_data
 
 # Expose FastAPI port
 EXPOSE 8000
