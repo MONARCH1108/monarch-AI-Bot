@@ -1,3 +1,4 @@
+
 # Python base image
 FROM python:3.14-slim
 
@@ -15,7 +16,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 
 # MemPalace configuration
 ENV MEMPALACE_BACKEND=pgvector
-ENV MEMPALACE_EMBEDDING_MODEL=minilm
+ENV MEMPALACE_EMBEDDING_MODEL=openai-compat
 
 # Copy dependency files
 COPY pyproject.toml uv.lock ./
