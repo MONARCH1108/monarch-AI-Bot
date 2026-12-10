@@ -1,0 +1,6 @@
+{
+  "mempalace_drawers": {
+    "model_name": "cloudflare:@cf/google/embeddinggemma-2:768",
+    "dimension": 0
+  }
+}

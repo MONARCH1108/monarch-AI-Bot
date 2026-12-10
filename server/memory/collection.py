@@ -1,7 +1,8 @@
 from functools import lru_cache
+from dotenv import load_dotenv
 from mempalace.config import MempalaceConfig
 from mempalace.palace import get_collection
-from dotenv import load_dotenv
+from memory.cloudflare_embeddings import install_mempalace_embedding_provider
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -11,12 +12,18 @@ load_dotenv()
 def get_memory_collection():
     """
     Initialize and return the shared MemPalace collection.
-    Uses the configured PostgreSQL pgvector backend.
+    Uses PostgreSQL pgvector with Cloudflare embeddings.
     """
     logger.info("Initializing MemPalace collection")
     try:
         config = MempalaceConfig()
-        logger.info("MemPalace configuration loaded | backend=%s | embedding_model=%s", config.backend, config.embedding_model)
+        logger.info("MemPalace configuration loaded | backend=%s", config.backend)
+        embedding_function = install_mempalace_embedding_provider()
+        logger.info(
+            "Cloudflare embedding provider installed | model=%s | dimension=%s",
+            embedding_function.model,
+            embedding_function.dimension,
+        )
         collection = get_collection(
             palace_path=config.palace_path,
             backend=config.backend,
