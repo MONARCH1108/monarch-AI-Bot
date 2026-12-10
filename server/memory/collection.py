@@ -18,6 +18,20 @@ def get_memory_collection():
     try:
         config = MempalaceConfig()
         logger.info("MemPalace configuration loaded | backend=%s", config.backend)
+        # Memory diagnostics
+        logger.info(
+            "MEMORY DIAGNOSTICS | backend=%s | palace_path=%s",
+            config.backend,
+            config.palace_path,
+        )
+        logger.info(
+            "MEMORY DIAGNOSTICS | shared_namespace=%s",
+            getattr(config, "pgvector_shared_namespace", "NOT_FOUND"),
+        )
+        logger.info(
+            "MEMORY DIAGNOSTICS | namespace=%s",
+            getattr(config, "pgvector_namespace", "NOT_FOUND"),
+        )
         embedding_function = install_mempalace_embedding_provider()
         logger.info(
             "Cloudflare embedding provider installed | model=%s | dimension=%s",
