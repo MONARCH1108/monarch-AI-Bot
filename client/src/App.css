@@ -46,3 +46,33 @@
 
     background: transparent !important;
 }
+
+.workspace-layout {
+    background: linear-gradient(135deg, #191a1e, #151619 58%, #19191e) !important;
+}
+
+.main-workspace {
+    background: rgba(17, 18, 21, 0.28) !important;
+}
+
+/* Keep the authenticated workspace on the documented black and gold palette. */
+.workspace-layout {
+    background: #000 !important;
+}
+
+.main-workspace {
+    background: #000 !important;
+}
+
+.workspace-layout {
+    background: #000 !important;
+}
+
+.main-workspace,
+.main-workspace.ant-layout-content {
+    background: #000 !important;
+}
+
+.workspace-layout :focus-visible {
+    outline-color: var(--monarch-gold-bright);
+}

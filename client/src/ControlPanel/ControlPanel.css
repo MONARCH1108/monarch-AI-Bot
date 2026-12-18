@@ -404,3 +404,93 @@
 .control-panel-logout-footer {
     display: none;
 }
+
+/* Quiet utility rail */
+.control-panel.ant-layout-sider {
+    background: rgba(19, 20, 23, 0.94) !important;
+    border-left: 1px solid rgba(255,255,255,.065);
+    transition-duration: 320ms;
+    transition-timing-function: cubic-bezier(.2,.75,.25,1);
+}
+.control-panel-container { padding: 14px 16px; }
+.control-panel-header { min-height: 40px; }
+.control-panel-navigation { margin-top: 10px; }
+.control-panel-tab.active { border-radius: 9px; background: rgba(179,154,208,.12); color: #e8dfef; }
+.control-panel-section-heading { color: #e9e6e1; font-size: 12px; letter-spacing: .15px; }
+.control-panel-section-heading .anticon { color: #b39ad0; }
+.profile-details { gap: 9px; }
+.profile-detail-item { padding: 13px; border: 1px solid rgba(255,255,255,.065); border-radius: 11px; background: rgba(30,31,35,.72); transition: border-color 160ms ease, background 160ms ease; }
+.profile-detail-item:hover { border-color: rgba(201,179,227,.22); background: rgba(37,37,43,.9); }
+.profile-detail-label { color: #a09da4; }
+.profile-detail-icon { color: #b39ad0; }
+.profile-detail-value { color: #eeece8; overflow-wrap: anywhere; }
+.control-panel-content { scrollbar-color: #45444a transparent; }
+.control-panel-logout-footer .ant-btn { min-height: 38px; border-radius: 9px; transition: background 160ms ease, border-color 160ms ease; }
+
+@media (max-width: 900px) {
+    .control-panel.ant-layout-sider { display: none; }
+}
+
+@media (max-width: 768px) {
+    .control-panel.ant-layout-sider { display: none; }
+}
+
+/* Right utility rail shares the same black surfaces and gold focus states. */
+.control-panel.ant-layout-sider {
+    background: #030303 !important;
+    border-left-color: var(--monarch-white-line);
+}
+.control-panel-header .ant-btn:hover { color: var(--monarch-gold-bright) !important; }
+.control-panel-tab.active {
+    color: #fff;
+    background: rgba(199, 164, 94, 0.14);
+}
+.control-panel-tab.active .anticon,
+.control-panel-section-heading .anticon,
+.profile-detail-icon { color: var(--monarch-gold-bright); }
+.control-panel-section-heading { color: #fff; }
+.profile-detail-item {
+    border-color: rgba(247, 246, 242, 0.14);
+    background: #080808;
+}
+.profile-detail-item:hover {
+    border-color: rgba(240, 204, 125, 0.56);
+    background: #100d07;
+    box-shadow: 0 0 18px rgba(199, 164, 94, 0.07);
+}
+.profile-detail-label { color: #c8c5be; }
+.profile-detail-value { color: #fff; }
+.control-panel-logout-footer { border-top-color: var(--monarch-white-line); }
+
+/* Remove remaining violet/red panel states. */
+.control-panel.ant-layout-sider { background: #000 !important; }
+.control-panel-header .ant-btn,
+.control-panel-header .ant-btn .anticon { color: #fff !important; }
+.control-panel-header .ant-btn:hover { color: #f0cc7d !important; background: #111 !important; }
+.control-panel-navigation { border-bottom-color: rgba(255,255,255,.2) !important; }
+.control-panel-tab,
+.control-panel-tab.active {
+    color: #fff !important;
+    background: #050505 !important;
+    border-color: rgba(199,164,94,.58) !important;
+}
+.control-panel-tab:hover { color: #f0cc7d !important; background: #100d06 !important; }
+.control-panel-tab .anticon,
+.control-panel-tab.active .anticon,
+.control-panel-section-heading .anticon,
+.profile-detail-icon { color: #f0cc7d !important; }
+.control-panel-content { border-color: rgba(255,255,255,.2); }
+.profile-detail-item { background: #050505 !important; border-color: rgba(255,255,255,.2) !important; }
+.profile-detail-item:hover { background: #0c0904 !important; border-color: #c7a45e !important; }
+.profile-detail-label { color: #d5d5d5 !important; }
+.profile-detail-value { color: #fff !important; }
+.control-panel-logout-footer .ant-btn {
+    color: #f0cc7d !important;
+    background: #050505 !important;
+    border-color: rgba(199,164,94,.58) !important;
+}
+.control-panel-logout-footer .ant-btn:hover {
+    color: #000 !important;
+    background: #f0cc7d !important;
+    border-color: #f0cc7d !important;
+}

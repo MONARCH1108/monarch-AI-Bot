@@ -606,3 +606,301 @@
 .auth-brand-logo:hover {
     filter: drop-shadow(0 0 14px rgba(255, 255, 255, 0.08));
 }
+
+/* Focused, editorial authentication composition */
+.auth-screen {
+    background: #101114;
+    color: #f1efeb;
+}
+.auth-screen::before {
+    background: radial-gradient(ellipse at 50% 45%, rgba(160,139,180,.11), transparent 58%);
+    opacity: .75;
+}
+.auth-card {
+    width: min(960px, calc(100vw - 48px));
+    min-height: 560px;
+    border: 1px solid rgba(255,255,255,.12);
+    border-radius: 20px;
+    background: #18191d;
+    box-shadow: 0 30px 100px rgba(0,0,0,.52), inset 0 1px rgba(255,255,255,.045);
+    animation: surfaceEnter 480ms cubic-bezier(.2,.75,.25,1) both;
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+.auth-card:hover {
+    border-color: rgba(255,255,255,.16);
+    box-shadow: 0 30px 100px rgba(0,0,0,.52), inset 0 1px rgba(255,255,255,.045);
+}
+.auth-illustration-panel {
+    background: linear-gradient(150deg, #111214, #17181c 58%, #131316) !important;
+}
+.auth-illustration-panel::before { opacity: .27; }
+.auth-illustration-panel::after { opacity: .18; }
+.auth-brand-logo { filter: drop-shadow(0 8px 26px rgba(255,255,255,.055)); }
+.auth-brand-divider { background: rgba(255,255,255,.18); }
+.auth-brand-tagline { color: #b7b3ba; letter-spacing: .15px; }
+.auth-brand-decoration { opacity: .12; }
+.auth-form-panel { background: #191a1e; }
+
+@media (max-width: 860px) {
+    .auth-card { width: min(680px, calc(100vw - 36px)); min-height: unset; }
+}
+@media (max-width: 680px) {
+    .auth-card { width: min(480px, calc(100vw - 28px)); border-radius: 16px; }
+    .auth-form-panel { padding: 30px 24px; }
+}
+@media (max-width: 420px) {
+    .auth-screen { padding: 12px; }
+    .auth-card { width: 100%; }
+    .auth-form-panel { padding: 25px 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .auth-card { animation: none; }
+}
+
+/* First auth pass: deeper contrast, balanced panels, and original logo artwork. */
+.auth-screen {
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    padding: clamp(20px, 4vw, 56px);
+    background:
+        radial-gradient(ellipse 58% 54% at 8% 10%, rgba(47, 34, 62, 0.16), transparent 72%),
+        radial-gradient(ellipse 52% 48% at 94% 92%, rgba(39, 31, 52, 0.14), transparent 72%),
+        #08090c;
+}
+
+.auth-background {
+    background: radial-gradient(ellipse at 50% 48%, rgba(106, 83, 128, 0.055), transparent 68%);
+}
+
+.auth-network-canvas {
+    opacity: 0.42;
+    filter: saturate(0.58) brightness(0.72);
+}
+
+.auth-screen::before {
+    background: radial-gradient(ellipse 54% 42% at 50% 52%, rgba(92, 73, 110, 0.055), transparent 76%);
+}
+
+.auth-card {
+    width: min(1040px, calc(100vw - 48px));
+    min-height: min(610px, calc(100dvh - 64px));
+    max-height: calc(100dvh - 64px);
+    grid-template-columns: minmax(0, 0.98fr) minmax(0, 1.02fr);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 22px;
+    background: #121316;
+    box-shadow: 0 32px 100px rgba(0, 0, 0, 0.68), inset 0 1px rgba(255, 255, 255, 0.035);
+}
+
+.auth-card:hover {
+    border-color: rgba(188, 164, 211, 0.22);
+    box-shadow: 0 34px 105px rgba(0, 0, 0, 0.7), inset 0 1px rgba(255, 255, 255, 0.04);
+}
+
+.auth-illustration-panel {
+    padding: clamp(28px, 4.5vw, 58px);
+    border-right: 1px solid rgba(255, 255, 255, 0.07);
+    background:
+        radial-gradient(ellipse at 50% 42%, rgba(94, 69, 115, 0.14), transparent 62%),
+        linear-gradient(150deg, #0d0e11, #111216 58%, #0b0c0f) !important;
+}
+
+.auth-illustration-panel::before {
+    opacity: 0.2;
+    background:
+        linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.018), transparent),
+        repeating-linear-gradient(0deg, transparent 0 47px, rgba(255, 255, 255, 0.012) 48px, transparent 49px);
+    background-size: 100% 100%;
+    animation: none;
+}
+
+.auth-illustration-panel::after { display: none; }
+
+.auth-brand-logo {
+    width: min(100%, 360px);
+    max-height: 250px;
+    /* Keep the source artwork unchanged; tint only the surrounding shadow. */
+    filter: drop-shadow(0 10px 28px rgba(136, 105, 164, 0.16));
+    transition: filter 200ms ease;
+}
+
+.auth-brand-logo:hover {
+    transform: none;
+    filter: drop-shadow(0 12px 34px rgba(154, 121, 183, 0.22));
+}
+
+.auth-brand-divider {
+    width: 64px;
+    margin: 26px 0 16px;
+    background: linear-gradient(90deg, transparent, rgba(188, 164, 211, 0.58), transparent);
+}
+
+.auth-brand-tagline {
+    color: #b8b5bd;
+    font-size: 13px;
+    letter-spacing: 0.12px;
+}
+
+.auth-brand-decoration {
+    width: 340px;
+    height: 340px;
+    background: rgba(133, 102, 158, 0.035);
+    opacity: 0.55;
+}
+
+.auth-form-panel {
+    padding: clamp(36px, 5vw, 64px) clamp(30px, 5vw, 60px);
+    background: linear-gradient(145deg, #16171b, #131417 72%);
+}
+
+@media (max-width: 860px) and (min-width: 681px) {
+    .auth-screen { padding: 24px; }
+    .auth-card {
+        width: min(760px, calc(100vw - 48px));
+        min-height: min(540px, calc(100dvh - 48px));
+        max-height: calc(100dvh - 48px);
+        grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+    }
+    .auth-brand-logo { max-height: 195px; }
+}
+
+@media (max-width: 680px) {
+    .auth-screen { height: 100dvh; padding: 14px; overflow-y: auto; }
+    .auth-card {
+        width: min(460px, 100%);
+        min-height: 0;
+        max-height: none;
+        grid-template-columns: minmax(0, 1fr);
+        margin: auto;
+    }
+    .auth-illustration-panel {
+        min-height: 142px;
+        height: 142px;
+        padding: 12px;
+        border-right: 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+    }
+    .auth-brand-logo { width: 154px; max-height: 105px; }
+    .auth-form-panel { padding: 30px clamp(20px, 7vw, 34px); }
+}
+
+@media (max-width: 420px) {
+    .auth-screen { padding: 10px; }
+    .auth-card { border-radius: 16px; }
+    .auth-illustration-panel { min-height: 122px; height: 122px; }
+    .auth-brand-logo { width: 132px; max-height: 88px; }
+    .auth-form-panel { padding: 24px 18px; }
+}
+
+@media (max-height: 620px) and (min-width: 681px) {
+    .auth-screen { padding-block: 16px; }
+    .auth-card { min-height: 0; max-height: calc(100dvh - 32px); }
+    .auth-illustration-panel { padding-block: 22px; }
+    .auth-brand-logo { max-height: 190px; }
+    .auth-form-panel { padding-block: 28px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .auth-brand-logo { transition: none; }
+}
+
+/* High contrast black and white login finish. */
+.auth-screen {
+    background: #000 !important;
+}
+
+.auth-background,
+.auth-screen::before {
+    background: transparent !important;
+}
+
+.auth-network-canvas {
+    opacity: 0;
+}
+
+.auth-card {
+    background: #080808;
+    border-color: rgba(255, 255, 255, 0.28);
+    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255,255,255,.035);
+}
+
+.auth-card:hover {
+    border-color: rgba(255, 255, 255, 0.42);
+    box-shadow: 0 30px 96px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255,255,255,.045);
+}
+
+.auth-illustration-panel {
+    background: #000 !important;
+    border-right-color: rgba(255, 255, 255, 0.18);
+}
+
+.auth-illustration-panel::before { display: none; }
+.auth-brand-decoration { display: none; }
+
+/* Use the supplied black-background logo file unchanged. Keep the existing
+   image element in the accessibility tree, while CSS supplies the artwork. */
+.auth-brand-logo {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    filter: none;
+}
+
+.auth-brand-content::before {
+    content: "";
+    display: block;
+    width: min(100%, 370px);
+    aspect-ratio: 1;
+    background: url("../assets/monarch-logo.png") center / contain no-repeat;
+}
+
+.auth-brand-divider {
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.7), transparent);
+}
+
+.auth-brand-tagline { color: #ededed; }
+
+.auth-form-panel {
+    background: #090909;
+}
+
+@media (max-width: 860px) and (min-width: 681px) {
+    .auth-brand-content::before { width: min(100%, 285px); }
+}
+
+@media (max-width: 680px) {
+    .auth-illustration-panel { background: #000 !important; }
+    .auth-brand-content::before { width: 118px; }
+}
+
+@media (max-width: 420px) {
+    .auth-brand-content::before { width: 102px; }
+}
+
+/* Cursor reactive constellation on a true black field. The existing canvas
+   draws stronger links and a local glow around the pointer; this treatment
+   brings its lines toward the warm gold in the supplied reference. */
+.auth-network-canvas {
+    opacity: 1;
+    filter: hue-rotate(125deg) saturate(1.08) brightness(1.32);
+}
+
+.auth-background::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background-image:
+        linear-gradient(to right, rgba(196, 164, 102, 0.035) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(196, 164, 102, 0.035) 1px, transparent 1px);
+    background-size: 120px 120px;
+}
+
+@media (max-width: 600px) {
+    .auth-background::after { background-size: 84px 84px; }
+}

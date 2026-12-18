@@ -299,6 +299,12 @@ cd server
 uv run uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
+Local Docker Build and run commands
+```bash
+docker build --no-cache -t monarch-ai-bot .
+docker run --name monarch-ai-bot --env-file .env -p 8000:8000 monarch-ai-bot
+```
+
 Interactive OpenAPI documentation will be accessible at:
 - Swagger UI: `http://127.0.0.1:8000/docs`
 - ReDoc: `http://127.0.0.1:8000/redoc`

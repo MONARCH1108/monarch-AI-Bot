@@ -311,3 +311,95 @@
         transform: translateY(0);
     }
 }
+
+/* Form surfaces share the workspace design language */
+.account-container { color: #efede9; }
+.account-heading h2 { color: #f0eee9; font-size: 27px; font-weight: 560; letter-spacing: -.7px; }
+.account-heading p { color: #a09da4; line-height: 1.65; }
+.auth-field-label { color: #c4c0c7; font-size: 12px; font-weight: 550; }
+.auth-field-group .ant-input-affix-wrapper,
+.account-uuid-copy .ant-input {
+    min-height: 44px;
+    border-color: rgba(255,255,255,.105) !important;
+    border-radius: 10px !important;
+    background: #1d1e23 !important;
+    transition: border-color 170ms ease, box-shadow 170ms ease, background 170ms ease;
+}
+.auth-field-group .ant-input-affix-wrapper:hover { border-color: rgba(201,179,227,.35) !important; }
+.auth-field-group .ant-input-affix-wrapper-focused,
+.auth-field-group .ant-input-affix-wrapper:focus { border-color: rgba(179,154,208,.65) !important; background: #202126 !important; box-shadow: 0 0 0 3px rgba(179,154,208,.1) !important; }
+.auth-field-group .ant-input-affix-wrapper > input.ant-input { color: #f0eee9; }
+.auth-input-icon { color: #9e8bb4; }
+.auth-submit-btn.ant-btn { min-height: 44px; border: 0; border-radius: 10px; background: #aa91c2; color: #19151d; font-weight: 600; transition: background 170ms ease, transform 170ms ease; }
+.auth-submit-btn.ant-btn:hover:not(:disabled) { background: #c1a8d8 !important; transform: translateY(-1px); box-shadow: none; }
+.auth-submit-btn.ant-btn:disabled { background: #39363e; color: #827d87; }
+.auth-helper-note, .account-uuid-section p { color: #9d99a1; line-height: 1.65; }
+.account-uuid-section { border-color: rgba(255,255,255,.08); border-radius: 12px; background: rgba(30,31,36,.7); }
+.account-uuid-heading { color: #e8e2ed; }
+.account-uuid-copy .ant-input { color: #e9e5ed; }
+.account-uuid-copy .ant-btn { border-radius: 9px; }
+.auth-alert.ant-alert { border-radius: 10px; }
+.auth-switch-prompt p { color: #a09da4; }
+.auth-switch-link { color: #c2a9da; transition: color 150ms ease; }
+.auth-switch-link:hover { color: #e0c7f4; }
+
+@media (max-width: 480px) {
+    .account-heading h2 { font-size: 24px; }
+    .account-uuid-copy { gap: 8px; }
+}
+
+.account-heading h2 { color: #f3f2ef; font-size: clamp(25px, 2.4vw, 29px); letter-spacing: -0.8px; }
+.account-heading p { color: #aaa8ae; font-size: 13px; }
+.auth-field-label { color: #d0cdd2; }
+.auth-field-group .ant-input-affix-wrapper,
+.account-uuid-copy .ant-input { background: #1b1c20 !important; border-color: rgba(255,255,255,.11) !important; }
+.auth-field-group .ant-input-affix-wrapper:hover { border-color: rgba(183,157,205,.4) !important; }
+.auth-field-group .ant-input-affix-wrapper-focused,
+.auth-field-group .ant-input-affix-wrapper:focus { background: #1e1f24 !important; border-color: rgba(183,157,205,.7) !important; box-shadow: 0 0 0 3px rgba(151,122,177,.13) !important; }
+.auth-field-group .ant-input-affix-wrapper > input.ant-input::placeholder { color: #85838b !important; -webkit-text-fill-color: #85838b; }
+.auth-submit-btn.ant-btn { background: #a991bd; color: #17141a; box-shadow: none; }
+.auth-submit-btn.ant-btn:hover:not(:disabled) { background: #bea5d2 !important; }
+.auth-submit-btn.ant-btn:disabled { background: #34333a !important; color: #828087 !important; }
+.auth-switch-link { color: #c3a9d9; }
+
+/* Login and registration controls: crisp white contrast on true black. */
+.account-container { color: #fff; }
+.account-heading h2 { color: #fff; font-weight: 650; }
+.account-heading p { color: #d0d0d0; }
+.auth-field-label { color: #f5f5f5; font-weight: 600; }
+.auth-field-group .ant-input-affix-wrapper,
+.account-uuid-copy .ant-input {
+    background: #090909 !important;
+    border-color: #555 !important;
+}
+.auth-field-group .ant-input-affix-wrapper:hover { border-color: #d4d4d4 !important; }
+.auth-field-group .ant-input-affix-wrapper-focused,
+.auth-field-group .ant-input-affix-wrapper:focus {
+    background: #0b0b0b !important;
+    border-color: #fff !important;
+    box-shadow: 0 0 0 2px rgba(255,255,255,.16) !important;
+}
+.auth-field-group .ant-input-affix-wrapper > input.ant-input { color: #fff !important; }
+.auth-field-group .ant-input-affix-wrapper > input.ant-input::placeholder {
+    color: #a9a9a9 !important;
+    -webkit-text-fill-color: #a9a9a9;
+}
+.auth-input-icon { color: #e2e2e2; }
+.auth-submit-btn.ant-btn {
+    background: #f5f5f5;
+    color: #050505;
+    box-shadow: none;
+}
+.auth-submit-btn.ant-btn:hover:not(:disabled) {
+    background: #fff !important;
+    color: #000 !important;
+    box-shadow: 0 0 22px rgba(255,255,255,.14);
+}
+.auth-submit-btn.ant-btn:disabled {
+    background: #bdbdbd !important;
+    color: #292929 !important;
+    opacity: .82;
+}
+.auth-switch-prompt p { color: #d0d0d0; }
+.auth-switch-link,
+.auth-switch-link:hover { color: #fff; }

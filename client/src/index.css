@@ -49,6 +49,12 @@ body {
     animation: metallicShift 18s ease-in-out infinite alternate;
 }
 
+html:has(.auth-screen),
+body:has(.auth-screen),
+body:has(.auth-screen) #root {
+    background: #000 !important;
+}
+
 /* =========================================
    METALLIC BACKGROUND ANIMATION
 ========================================= */
@@ -244,6 +250,118 @@ img {
 @media (prefers-reduced-motion: reduce) {
     body {
         animation: none;
+    }
+}
+
+/* Authentication is a full-viewport experience, without workspace gutters. */
+#root:has(.auth-screen) {
+    padding: 0;
+}
+
+/* Refined product foundation */
+:root {
+    color-scheme: dark;
+    --surface-0: #101114;
+    --surface-1: #17181c;
+    --surface-2: #1d1e23;
+    --surface-3: #25262c;
+    --line-subtle: rgba(255, 255, 255, 0.075);
+    --text-primary: #f2f0ec;
+    --text-secondary: #a3a1a0;
+    --text-muted: #77777c;
+    --accent: #b39ad0;
+    --accent-strong: #c9b3e3;
+    --ease-out: cubic-bezier(0.2, 0.75, 0.25, 1);
+
+    /* Monarch black and gold workspace theme; reuse these tokens as the app grows. */
+    --monarch-black: #000000;
+    --monarch-surface: #070707;
+    --monarch-surface-raised: #0d0d0e;
+    --monarch-surface-hover: #141311;
+    --monarch-white: #f7f6f2;
+    --monarch-white-muted: #b9b6af;
+    --monarch-gold: #c7a45e;
+    --monarch-gold-bright: #f0cc7d;
+    --monarch-gold-line: rgba(199, 164, 94, 0.24);
+    --monarch-white-line: rgba(247, 246, 242, 0.13);
+}
+
+html,
+body,
+#root {
+    background: var(--surface-0);
+}
+
+body {
+    color: var(--text-primary);
+    font-family: Inter, "Segoe UI", system-ui, sans-serif;
+    background:
+        radial-gradient(ellipse at 50% -18%, rgba(157, 132, 188, 0.12), transparent 48%),
+        #101114;
+    background-size: auto;
+    animation: none;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+}
+
+*,
+button,
+input,
+textarea,
+.ant-menu,
+.ant-btn,
+.ant-tooltip,
+.ant-dropdown,
+.ant-select,
+.ant-input,
+.ant-alert {
+    font-family: Inter, "Segoe UI", system-ui, sans-serif !important;
+}
+
+:focus-visible {
+    outline: 2px solid rgba(201, 179, 227, 0.78);
+    outline-offset: 2px;
+}
+
+::selection,
+::-moz-selection {
+    background: rgba(179, 154, 208, 0.32);
+    color: #fff;
+}
+
+.app-container {
+    background: var(--surface-1);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 18px;
+    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.46), inset 0 1px rgba(255, 255, 255, 0.045);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.app-container::before {
+    opacity: 0.38;
+    filter: blur(70px);
+}
+
+.workspace-layout {
+    background: linear-gradient(135deg, #191a1e, #151619 58%, #19191e) !important;
+}
+
+@media (max-width: 768px) {
+    #root { padding: 0; }
+    .app-container {
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        scroll-behavior: auto !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
     }
 }
 
