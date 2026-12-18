@@ -10,7 +10,7 @@
 ---
 
 ## 2. Project Description
-Monarch AI Bot is a complete conversational AI application comprising a responsive web frontend and a containerized backend REST API. The system enables authenticated users to engage in multi-turn dialogues with advanced Large Language Models hosted on Groq. The platform employs a dual-layer security model: API communication is secured via HTTP Basic Auth-issued signed JWT tokens tracked in PostgreSQL (enforcing a single active token architecture), while end users register as ephemeral guest users governed by a 24-hour expiration window. Conversations and complete message histories are persisted in Neon PostgreSQL, and responses are formatted with real-time Markdown and syntax-highlighted code blocks in the React interface.
+Monarch AI Bot is a complete conversational AI application comprising a responsive web frontend and a containerized backend REST API. The system enables authenticated users to engage in multi-turn dialogues with advanced Large Language Models hosted on Groq. The platform employs a dual-layer security model: API communication is secured via HTTP Basic Auth-issued signed JWT tokens tracked in PostgreSQL (enforcing a single active token architecture), while end users register as ephemeral guest users governed by a 24-hour expiration window. Conversations and complete message histories are persisted in Neon PostgreSQL; MemPalace retrieves and stores user-scoped long-term conversation memories using pgvector and Cloudflare Workers AI embeddings. Responses are formatted with real-time Markdown and syntax-highlighted code blocks in the React interface.
 
 ---
 
@@ -56,6 +56,7 @@ To provide a lightweight, privacy-focused, and seamlessly deployable AI assistan
 - **Groq LLM Integration**: Multi-model chat completion powered by Groq SDK with custom system persona and token-efficient instruction formatting.
 - **Configured Model Catalog**: Fetches active models from Groq API and filters/orders them using the `GROQ_CHAT_MODELS` environment variable (with `server/test_groq_models.py` to test candidate model IDs).
 - **Relational Data Persistence**: Stores users, conversations, messages, and active tokens in Neon PostgreSQL via direct parameterized SQL with `psycopg 3`.
+- **Long-Term Conversation Memory**: MemPalace stores completed exchanges in user-scoped memory wings using pgvector. Relevant memories are retrieved for each chat and supplied to Groq; Cloudflare Workers AI provides 768-dimensional embeddings. Memory failures are logged without failing the chat request.
 - **Docker & Cloud Ready**: Production-ready `Dockerfile` using lightweight `python:3.14-slim` and `uv` package manager.
 
 ### Frontend Capabilities
@@ -239,6 +240,7 @@ Create a `.env` file in the `server/` directory:
 | `API_AUTH_PASSWORD` | Yes | Password for HTTP Basic Auth token generation |
 | `JWT_SECRET` | Yes | Secret key (minimum 32 bytes) for signing and verifying JWTs |
 | `JWT_ALGORITHM` | Optional | Algorithm for JWT (default: `HS256`) |
+| MemPalace / Cloudflare settings | Yes for memory features | Configure MemPalace pgvector connection/backend and palace path, plus Cloudflare embedding API URL, token, and model using the variable names recognized by the installed MemPalace `MempalaceConfig`. Docker defaults `MEMPALACE_BACKEND=pgvector`, `MEMPALACE_EMBEDDING_MODEL=openai-compat`, and `MEMPALACE_PALACE_PATH=/app/mempalace_data`. |
 
 Example `server/.env`:
 ```ini

@@ -206,3 +206,7 @@ Vite reads environment variables prefixed with `VITE_` via `import.meta.env`:
 | `VITE_API_TOKEN` | **Yes** | `auth.js`, `chatApi.js` | Bearer JWT token sent in the `Authorization` header |
 
 > **Security Note:** Variables prefixed with `VITE_` are embedded into the built client bundle at compile time. Never place backend secrets or private keys in `client/.env`.
+
+## H. MemPalace Integration Boundary
+
+MemPalace and its embedding provider are backend-only integrations. No client component, hook, dependency, API service, or environment variable was added for memory. The existing chat client contract remains `POST /chat`; memory retrieval and persistence are performed by the server as part of that endpoint's implementation.

@@ -7,9 +7,9 @@
 | Field | Details |
 |---|---|
 | **Project Name** | Monarch AI Bot (Server) |
-| **Project Purpose** | A containerized backend REST API chatbot service. Features dual-layer authentication (HTTP Basic Auth issuing single-active JWT tokens alongside guest user 24-hour expiration), persistent conversations and messages in PostgreSQL (Neon), configured model filtering, and LLM completions via Groq API. |
+| **Project Purpose** | A containerized backend REST API chatbot service. Features dual-layer authentication (HTTP Basic Auth issuing single-active JWT tokens alongside guest user 24-hour expiration), persistent conversations and messages in PostgreSQL (Neon), configured model filtering, Groq LLM completions, and per-user long-term conversational memory through MemPalace with Cloudflare Workers AI embeddings. |
 | **Main Technologies** | Python 3.14, FastAPI, Uvicorn, Groq SDK, PostgreSQL (Neon), psycopg 3, PyJWT, Pydantic, python-dotenv, uv, Docker |
-| **High-Level Architecture** | Dockerized FastAPI REST API (`server/main.py`) exposing health, token issuance, model catalog, guest user auth, chat completion, and thread management endpoints. Protected routes enforce Bearer JWT validation against the singleton `api_active_token` record (`id = 1`) in PostgreSQL. Business logic is modularized across `APIAuth/`, `auth/`, `chat/`, `chat_Management/`, and `LLM/`, with a standalone model diagnostic utility (`test_groq_models.py`). |
+| **High-Level Architecture** | Dockerized FastAPI REST API (`server/main.py`) exposing health, token issuance, model catalog, guest user auth, chat completion, and thread management endpoints. Protected routes enforce Bearer JWT validation against the singleton `api_active_token` record (`id = 1`) in PostgreSQL. Business logic is modularized across `APIAuth/`, `auth/`, `chat/`, `chat_Management/`, `LLM/`, and `memory/`; MemPalace memory is retrieved and stored during chat service execution. |
 
 ---
 
@@ -61,6 +61,17 @@ server/
 │   └── prompt.py
 │       └── SYSTEM_PROMPT — System prompt string defining Monarch AI's persona, accuracy rules, and token-efficiency instructions.
 │
+├── memory/
+│   ├── cloudflare_embeddings.py
+│   │   ├── CloudflareEmbeddingFunction — Calls Cloudflare Workers AI to generate 768-dimensional document and query embeddings.
+│   │   └── install_mempalace_embedding_provider() — Installs an application-level adapter so MemPalace embedding calls use the Cloudflare provider.
+│   ├── collection.py
+│   │   └── get_memory_collection() — Loads MemPalace configuration, installs the embedding provider, and initializes one cached collection.
+│   ├── retrieve.py
+│   │   └── retrieve_memories() — Queries the user's conversations wing, returning up to the requested results and filtering by similarity threshold.
+│   └── store.py
+│       └── store_chat_exchange() — Stores a completed user/assistant exchange in the user's conversations wing with user and chat metadata.
+│
 ├── .dockerignore — Excludes .env, caches, virtual environments, and build artifacts from Docker image builds.
 ├── .env — Local environment configuration (ignored by git and Docker).
 ├── .gitignore — Git exclusions for .venv/, .env, caches, and /Documents/PROMPT.md.
@@ -98,6 +109,7 @@ server/
 | `psycopg[binary]` | `>=3.3.8` | PostgreSQL database driver (`psycopg` 3) executing raw parameterized SQL queries |
 | `pyjwt` | `>=2.15.1` | HS256 JWT encoding, signature verification, and claim validation (`jwt`) |
 | `uvicorn` | `>=0.54.0` | ASGI server running `main:app` on host `0.0.0.0`, port `8000` |
+| `mempalace[pgvector]` | `>=3.12.0` | Long-term conversation memory collection backed by pgvector. |
 
 ### Runtime & Packaging
 
@@ -105,8 +117,9 @@ server/
 |---|---|
 | **Python** | `>=3.14` (pinned in `.python-version` and `python:3.14-slim` base image in `Dockerfile`) |
 | **uv** | Package manager (`ghcr.io/astral-sh/uv:latest`) used in `Dockerfile` (`uv sync --frozen --no-install-project`) |
-| **PostgreSQL (Neon)** | Cloud PostgreSQL database connected via `DATABASE_URL` |
+| **PostgreSQL (Neon)** | Application relational data via `DATABASE_URL`; MemPalace pgvector storage uses its configured PostgreSQL connection and namespace. |
 | **Groq API** | External LLM inference and model listing API authenticated via `GROQ_API_KEY` |
+| **Cloudflare Workers AI** | Embedding API used by the custom MemPalace embedding adapter. |
 
 ---
 
@@ -179,6 +192,7 @@ conversations.chat_id ──< messages.chat_id
 - `chat/get_history.py` — selects chronological rows from `messages`
 - `chat/save_message.py` — inserts into `messages` and updates `conversations.updated_at`
 - `chat_Management/get_all_chats.py` — queries user threads from `conversations`
+- MemPalace maintains its own pgvector-backed storage; its internal schema is managed by the dependency rather than application SQL or migrations in this repository.
 
 ---
 
@@ -210,3 +224,4 @@ All request models are defined in `server/main.py` using Pydantic `BaseModel`, a
 | `API_AUTH_PASSWORD` | **Yes** | `APIAuth/basic_auth.py` | Expected password for HTTP Basic Auth on `POST /token`. |
 | `JWT_SECRET` | **Yes** | `APIAuth/generate_jwt.py`, `APIAuth/verify_jwt.py` | Secret key (minimum 32 UTF-8 bytes) used to sign and verify HS256 JWTs. |
 | `JWT_ALGORITHM` | Optional | `APIAuth/generate_jwt.py`, `APIAuth/verify_jwt.py` | JWT signing algorithm (defaults to `"HS256"`; only `"HS256"` is permitted). |
+| MemPalace configuration | Required values depend on MemPalace configuration | `memory/collection.py`, `memory/cloudflare_embeddings.py` | Configure the pgvector backend and palace path, plus Cloudflare embedding API URL, token, and model using the names expected by `MempalaceConfig`. The Dockerfile sets `MEMPALACE_BACKEND=pgvector`, `MEMPALACE_EMBEDDING_MODEL=openai-compat`, and `MEMPALACE_PALACE_PATH=/app/mempalace_data`. |

@@ -221,3 +221,7 @@ sequenceDiagram
 | **401 / 403 on Workspace Calls** | `isAuthenticationError(error)` in `state.jsx` | Invokes `handleSessionExpired()` | Clears session and returns to login screen |
 | **Model Fetch Failure** | `getAvailableModels()` error in `state.jsx` | Sets `modelsError`, disables `<Select>` | Displays `modelsError` under model selector |
 | **Loading States** | `chatsLoading`, `historyLoading`, `sending`, `modelsLoading` | Disables conflicting actions and inputs | Shows `"Loading conversations..."`, `"Loading conversation..."`, `"Monarch AI is thinking..."`, or `"Loading models..."` |
+
+## H. MemPalace Integration Boundary
+
+MemPalace is integrated on the server only. The client continues to submit the same `POST /chat` payload through `sendChatMessage()` and renders the returned answer normally; it does not call MemPalace or manage memory state. The backend retrieves relevant user-scoped memories before the Groq completion and stores the completed exchange after the relational message save. Memory retrieval or storage failures are handled server-side and do not change the client API contract.

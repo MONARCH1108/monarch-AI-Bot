@@ -4,7 +4,7 @@
 
 ## A. Application Overview
 
-The Monarch AI Bot server is a containerized FastAPI REST API (`server/main.py`) built with Python 3.14, `psycopg 3`, `PyJWT`, and the `groq` SDK. It persists active API tokens, guest accounts, conversation threads, and message histories in PostgreSQL (Neon) and delegates LLM completions and model catalog lookups to the Groq API.
+The Monarch AI Bot server is a containerized FastAPI REST API (`server/main.py`) built with Python 3.14, `psycopg 3`, `PyJWT`, and the `groq` SDK. It persists active API tokens, guest accounts, conversation threads, and message histories in PostgreSQL (Neon), delegates LLM completions and model catalog lookups to Groq, and uses MemPalace with Cloudflare Workers AI embeddings for per-user long-term conversation memory.
 
 ### High-Level Backend Architecture Diagram
 
@@ -18,8 +18,10 @@ flowchart LR
     Chat["chat/<br/>(chat_service, create_chat, get_history, save_message)"]
     ChatMgmt["chat_Management/<br/>(chat_history, get_all_chats)"]
     LLM["LLM/<br/>(groq_connection, groq_chat, prompt)"]
+    Memory["memory/<br/>(MemPalace + Cloudflare embeddings)"]
     Postgres[("Neon PostgreSQL")]
     Groq["Groq Cloud API"]
+    Cloudflare["Cloudflare Workers AI Embeddings"]
 
     Client -->|HTTPS / JSON| Uvicorn
     Uvicorn --> FastAPI
@@ -30,6 +32,9 @@ flowchart LR
     FastAPI -->|History & Thread Listing| ChatMgmt
     Auth -->|SQL Queries| Postgres
     Chat -->|SQL Queries| Postgres
+    Chat -->|Retrieve and store memories| Memory
+    Memory -->|pgvector collection| Postgres
+    Memory -->|Embedding requests| Cloudflare
     ChatMgmt -->|SQL Queries| Postgres
     Chat -->|Completions| LLM
     FastAPI -->|Model Catalog| LLM
@@ -301,3 +306,11 @@ Specific error conditions handled in service modules:
 **None implemented.**
 - Guest account expiration (24 hours) is evaluated dynamically in SQL queries (`created_at > NOW() - INTERVAL '24 hours'`).
 - Single active JWT revocation occurs synchronously during `POST /token` via `ON CONFLICT (id) DO UPDATE` in `api_active_token`.
+
+## MemPalace Long-Term Memory
+
+`chat/chat_service.py :: chat_service()` performs memory retrieval after loading the current conversation history and before generating the Groq response. It calls `memory/retrieve.py :: retrieve_memories(user_uuid, query, n_results=5, min_similarity=0.50)`. Retrieval is scoped to the `user_<UUID>` wing and `conversations` room; candidates are filtered using `similarity = 1 - distance` and the 0.50 minimum. The resulting context is passed to `LLM/groq_chat.py :: groq_chat()` alongside the current chat history and prompt.
+
+After the answer is persisted in the relational `messages` table, `chat_service()` calls `memory/store.py :: store_chat_exchange()` to file the user/assistant exchange in that user's wing and room. Each record includes the source chat ID and user/chat metadata. `memory/collection.py :: get_memory_collection()` caches collection initialization, loads `MempalaceConfig`, installs the custom provider from `memory/cloudflare_embeddings.py`, then opens the configured MemPalace backend. The adapter sends document and query batches to Cloudflare Workers AI and validates the number of returned vectors and the expected 768 dimensions.
+
+Memory retrieval and storage are each wrapped in exception handling in `chat_service()`. Failures are logged and that memory operation is skipped, while chat generation and its normal response can continue. MemPalace storage is separate from the application's relational conversation and message tables.
