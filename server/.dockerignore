@@ -37,3 +37,6 @@ Thumbs.db
 build/
 dist/
 *.egg-info/
+
+# MemPalace local machine metadata
+mempalace_data/
