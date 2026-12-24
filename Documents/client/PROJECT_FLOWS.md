@@ -36,6 +36,8 @@ flowchart TD
     ChatAPI -->|"HTTPS + Bearer JWT"| Backend
 ```
 
+`ControlPanel.jsx` exposes the Hacker News switch. `useAppState()` owns `hackerNewsEnabled` (initially `false`) and passes the state and setter through `App.jsx` to the panel. Toggling it changes the integrations sent with subsequent chat requests; the selection is not part of the persisted session object and is reset during logout/session transitions.
+
 ---
 
 ## B. Application Initialization and Session Restoration
@@ -150,7 +152,7 @@ sequenceDiagram
 2. **Message Submission (`ChatArea.jsx` -> `state.jsx` -> `chatApi.js`)**:
    - Pressing `Enter` (without `Shift`) or clicking the Send button runs `handleSendMessage()` in `ChatArea.jsx`.
    - Guards prevent sending if `message.trim()` is empty or if `sending`, `loading`, `modelsLoading`, or `!selectedModel` is true.
-   - `useAppState.handleSendMessage(message)` sets `sending = true` and calls `sendChatMessage({ user_uuid, chat_id, model, message })` (30s timeout).
+   - `useAppState.handleSendMessage(message)` sets `sending = true` and calls `sendChatMessage({ user_uuid, chat_id, model, message, integrations })` (30s timeout). It sends `integrations: ["hacker_news"]` when the Control Panel switch is enabled, or `integrations: []` when disabled.
    - On success, `state.jsx` normalizes `chat_id` and `answer`, updates `selectedChatId` if a new conversation was created, appends `{ question, answer, model, created_at }` to `chatHistory`, and refreshes `getAllChats(currentUser.user_uuid)`.
    - `ChatArea.jsx` clears the `TextArea` only when `onSend()` does not return `false`.
 3. **Markdown Rendering (`ChatArea.jsx`)**:
@@ -168,8 +170,8 @@ sequenceDiagram
     User->>ChatArea: Type prompt & press Enter / click Send
     ChatArea->>Hook: onSend(cleanMessage) -> handleSendMessage(message)
     Hook->>Hook: Set sending = true, clear errors
-    Hook->>ChatAPI: sendChatMessage({ user_uuid, chat_id, model, message })
-    ChatAPI->>Backend: POST /chat (Bearer JWT, 30s timeout)
+    Hook->>ChatAPI: sendChatMessage({ user_uuid, chat_id, model, message, integrations })
+    ChatAPI->>Backend: POST /chat with integrations (Bearer JWT, 30s timeout)
 
     alt HTTP 401 or 403
         Backend-->>ChatAPI: 401 / 403
@@ -194,6 +196,15 @@ sequenceDiagram
         ChatArea->>ChatArea: Clear TextArea & render Markdown reply
     end
 ```
+
+### Optional Hacker News Integration Selection
+
+1. The user toggles Hacker News in the right Control Panel (`ControlPanel.jsx`). The switch calls `onHackerNewsChange`, which is `setHackerNewsEnabled` from `useAppState()` passed by `App.jsx`.
+2. On the next message, `useAppState.handleSendMessage()` places `['hacker_news']` in the request when enabled, otherwise it places an empty array. `chatApi.js :: sendChatMessage()` validates the value as an array of nonempty strings and serializes it in the JSON body for `POST /chat`.
+3. The client does not retrieve Hacker News data itself. The backend conditionally exposes integration tools to Groq and returns the final assistant answer through the normal chat response; the client appends and renders that answer using the existing message flow.
+4. The toggle state is local React state and is not stored in `monarch_ai_session`; after logout or a session transition it returns to the disabled default.
+
+The server currently supports only the `hacker_news` identifier. This is an optional application integration carried in the existing chat request, not a separate client API endpoint or an MCP client implementation.
 
 ---
 
@@ -224,4 +235,4 @@ sequenceDiagram
 
 ## H. MemPalace Integration Boundary
 
-MemPalace is integrated on the server only. The client continues to submit the same `POST /chat` payload through `sendChatMessage()` and renders the returned answer normally; it does not call MemPalace or manage memory state. The backend retrieves relevant user-scoped memories before the Groq completion and stores the completed exchange after the relational message save. Memory retrieval or storage failures are handled server-side and do not change the client API contract.
+MemPalace is integrated on the server only. The client uses the existing `POST /chat` endpoint through `sendChatMessage()` and renders the returned answer normally; it does not call MemPalace or manage memory state. The request may also include the optional `integrations` field described above. The backend retrieves relevant user-scoped memories before the Groq completion and stores the completed exchange after the relational message save. Memory retrieval or storage failures are handled server-side and do not change the client API contract.

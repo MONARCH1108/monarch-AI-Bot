@@ -18,6 +18,7 @@ flowchart LR
     Chat["chat/<br/>(chat_service, create_chat, get_history, save_message)"]
     ChatMgmt["chat_Management/<br/>(chat_history, get_all_chats)"]
     LLM["LLM/<br/>(groq_connection, groq_chat, prompt)"]
+    Integration["data/<br/>(Hacker News tools + API adapter)"]
     Memory["memory/<br/>(MemPalace + Cloudflare embeddings)"]
     Postgres[("Neon PostgreSQL")]
     Groq["Groq Cloud API"]
@@ -37,6 +38,9 @@ flowchart LR
     Memory -->|Embedding requests| Cloudflare
     ChatMgmt -->|SQL Queries| Postgres
     Chat -->|Completions| LLM
+    LLM -->|Selected tool calls| Integration
+    Integration -->|Algolia story search| HNSearch["Hacker News Algolia API"]
+    Integration -->|Story/comment items| HNFirebase["Hacker News Firebase API"]
     FastAPI -->|Model Catalog| LLM
     LLM -->|models.list & completions| Groq
 ```
@@ -174,10 +178,10 @@ sequenceDiagram
 
 ### 3. Chat Completion (`POST /chat`)
 - Protected by `Depends(require_jwt)`.
-- `user_chat(request: ChatRequest)` calls `chat_service(user_uuid, model, message, chat_id)` in `chat/chat_service.py`:
+- `ChatRequest` accepts `integrations: list[str]` (default `[]`) in addition to `user_uuid`, `model`, `message`, and optional `chat_id`. `user_chat()` forwards the list to `chat_service()`, which forwards it to `groq_chat()`:
 
 ```text
-POST /chat {user_uuid, model, message, chat_id?}
+POST /chat {user_uuid, model, message, chat_id?, integrations?}
   │
   ▼
 main.py :: require_jwt()
@@ -199,10 +203,12 @@ chat/chat_service.py :: chat_service()
   │             └── INSERT INTO conversations (user_uuid) RETURNING chat_id, ...
   ├── 5. chat/get_history.py :: get_chat_history(user_uuid, chat_id)
   │      └── SELECT question, answer, model, created_at FROM messages ORDER BY created_at ASC
-  ├── 6. LLM/groq_chat.py :: groq_chat(model, message, history)
+  ├── 6. LLM/groq_chat.py :: groq_chat(model, message, history, memory_context, integrations)
   │      ├── Prepend SYSTEM_PROMPT from LLM/prompt.py
-  │      ├── Append alternating user/assistant history messages + current user message
-  │      └── Groq(api_key).chat.completions.create(model=model, messages=messages)
+  │      ├── Append memory context, alternating conversation history, and current user message
+  │      ├── If integrations=[]: Groq SDK chat.completions.create(...)
+  │      └── If integrations includes "hacker_news": bind the three Hacker News tools to ChatGroq;
+  │             execute requested calls through LangGraph ToolNode, then send tool results to Groq
   ├── 7. chat/save_message.py :: save_message(user_uuid, chat_id, question, answer, model)
   │      ├── INSERT INTO messages (user_uuid, chat_id, question, answer, model)
   │      └── UPDATE conversations SET updated_at = NOW() WHERE chat_id = %s AND user_uuid = %s
@@ -225,7 +231,7 @@ chat/chat_service.py :: chat_service()
 
 ---
 
-## E. LLM Integration & Model Filtering Flow
+## E. LLM and Hacker News Integration Flow
 
 ```mermaid
 sequenceDiagram
@@ -234,6 +240,10 @@ sequenceDiagram
     participant GC as groq_chat.py
     participant P as prompt.py
     participant Groq as Groq API
+    participant Tools as data/integration.py
+    participant HN as data/hackerNews/HackerNews.py
+    participant Algolia as Hacker News Algolia API
+    participant Firebase as Hacker News Firebase API
     participant SM as save_message.py
     participant DB as PostgreSQL
 
@@ -242,11 +252,28 @@ sequenceDiagram
     DB-->>GH: chronological rows
     GH-->>CS: history list
 
-    CS->>GC: groq_chat(model, message, history)
+    CS->>GC: groq_chat(model, message, history, memory_context, integrations)
     GC->>P: Load SYSTEM_PROMPT
-    GC->>GC: Build [{role: system}, ...history pairs..., {role: user, content: message}]
-    GC->>Groq: client.chat.completions.create(model=model, messages=messages)
-    Groq-->>GC: response (model, choices[0].message.content, usage)
+    GC->>GC: Build system prompt, memory context, history, and current user message
+    alt integrations is empty
+        GC->>Groq: Groq SDK chat.completions.create(model, messages)
+        Groq-->>GC: response content and usage
+    else integrations contains hacker_news
+        GC->>Tools: get_integration_tools()
+        Tools-->>GC: search, fetch comments, and get more comments tools
+        GC->>Groq: ChatGroq.bind_tools(tools).invoke(messages)
+        Groq-->>GC: response with optional tool_calls
+        opt Groq requests one or more tools
+            GC->>HN: LangGraph ToolNode executes tool calls
+            HN->>Algolia: Search stories by query/date filters
+            Algolia-->>HN: Story search results
+            HN->>Firebase: Fetch story item and comment items
+            Firebase-->>HN: Story/comment JSON
+            HN-->>GC: Cleaned tool results
+            GC->>Groq: Invoke model with tool-call and tool-result messages
+            Groq-->>GC: Final answer and usage
+        end
+    end
     GC-->>CS: {success: true, model, message, usage}
 
     CS->>SM: save_message(user_uuid, chat_id, question, answer, model)
@@ -255,6 +282,10 @@ sequenceDiagram
     DB-->>SM: saved row
     SM-->>CS: {success: true, message: {...}}
 ```
+
+`data/integration.py` defines the supported LangChain tools. `data/hackerNews/HackerNews.py` performs external requests: story search uses the Hacker News Algolia search API, while story details and comments use the Hacker News Firebase API. The integration selection is validated in `LLM/groq_chat.py`; currently the only supported identifier is `hacker_news`. This is Groq/LangChain tool calling, not an MCP protocol client or server. When no integration is selected, chat uses the existing Groq SDK completion path.
+
+Search reads `HACKER_NEWS_SEARCH_API_URL` from configuration. The code constructs the Algolia search URL directly for search requests, while comment retrieval uses the fixed Firebase API base URL. Network/API failures are handled by the adapter and may return empty/`None` results; invalid date and pagination inputs raise `ValueError` and propagate through tool execution and chat service error handling.
 
 ### Standalone Model Verification Script (`test_groq_models.py`)
 - Executed manually as a CLI script (`python test_groq_models.py`). Not imported or invoked by `main.py`.

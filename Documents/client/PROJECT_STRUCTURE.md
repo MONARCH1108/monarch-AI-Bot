@@ -7,7 +7,7 @@
 | Field | Details |
 |---|---|
 | **Project Name** | Monarch AI Bot (Client) |
-| **Project Purpose** | A responsive React single-page web application providing a conversational AI interface. Features guest user signup and login (24-hour expiration model), local session persistence, model discovery and selection, Markdown and syntax-highlighted code rendering, conversation thread navigation, and a profile control panel. |
+| **Project Purpose** | A responsive React single-page web application providing a conversational AI interface. Features guest user signup and login (24-hour expiration model), local session persistence, model discovery and selection, Markdown and syntax-highlighted code rendering, conversation thread navigation, and a profile control panel with an optional Hacker News integration toggle. |
 | **Main Technologies** | React 19, Vite 8, Ant Design (`antd`), `@ant-design/icons`, `react-markdown`, `remark-gfm`, `rehype-highlight`, `highlight.js` styles |
 | **High-Level Architecture** | Single-page application bootstrapped in `src/main.jsx` and orchestrated in `src/App.jsx`. Application state, `localStorage` persistence (`monarch_ai_session`), and API calls are centralized in `useAppState()` (`src/state.jsx`). Network requests are encapsulated in `src/ControlPanel/Account/auth.js` and `src/ChatArea/chatApi.js` using Bearer JWT headers and `AbortController` timeouts. |
 
@@ -42,7 +42,7 @@ client/
 │   │
 │   ├── ChatArea/
 │   │   ├── chatApi.js
-│   │   │   ├── sendChatMessage() — Dispatches POST /chat with user_uuid, model, message, and optional chat_id (30s timeout).
+│   │   │   ├── sendChatMessage() — Dispatches POST /chat with user_uuid, model, message, optional chat_id, and integrations list (30s timeout).
 │   │   │   └── getAvailableModels() — Dispatches GET /models to retrieve active Groq model options (30s timeout).
 │   │   ├── ChatArea.css — Stylesheet for chat header, welcome cards, message bubbles, markdown blocks, and composer.
 │   │   └── ChatArea.jsx
@@ -69,7 +69,7 @@ client/
 │   │   └── ControlPanel.jsx
 │   │       ├── formatDateTime() — Formats ISO/Date values into Indian Standard Time ("en-IN", "Asia/Kolkata").
 │   │       ├── getAccountExpiry() — Returns user.expires_at or computes created_at + 24 hours.
-│   │       └── ControlPanel() — Collapsible right Sider (320px / 56px) showing profile details, calculated expiry, and Logout button.
+│   │       └── ControlPanel() — Collapsible right Sider (320px / 56px) showing profile details, calculated expiry, Hacker News toggle, and Logout button.
 │   │
 │   ├── Sidebar/
 │   │   ├── Sidebar.css — Stylesheet for collapsible left conversation navigation drawer.
@@ -87,7 +87,7 @@ client/
 │   └── state.jsx
 │       ├── getSavedSession() — Reads and parses "monarch_ai_session" from localStorage.
 │       ├── isAuthenticationError() — Returns true when error.status is 401 or 403.
-│       └── useAppState() — Central state hook managing auth, conversations, chat history, sending state, and model selection.
+│       └── useAppState() — Central state hook managing auth, conversations, chat history, sending state, model selection, and Hacker News integration state.
 │           ├── handleSessionExpired() — Clears localStorage session and resets user and conversation states.
 │           ├── handleAuthenticated() — Sets authenticated user state and resets active conversation lists/history.
 │           ├── handleNewChat() — Resets selectedChatId to null and clears chatHistory/errors.
@@ -137,7 +137,9 @@ main.jsx (<StrictMode>)
   - `chatHistory`, `historyLoading`, `historyError`
   - `sending`, `sendingError`
   - `availableModels`, `selectedModel`, `setSelectedModel`, `modelsLoading`, `modelsError`
+  - `hackerNewsEnabled`, `setHackerNewsEnabled` — Controls the optional Hacker News integration; defaults to `false` and is reset during logout/session transitions.
   - `selectedChatTitle` (uses `selectedConversation.title` or formats `updated_at` in `en-IN` date format)
+- **Integration UI (`ControlPanel.jsx`)**: The Hacker News switch displays Enabled/Disabled state and calls the `onHackerNewsChange` prop (`setHackerNewsEnabled`) when toggled.
 - **Exposed Handlers**:
   - `handleAuthenticated`, `handleNewChat`, `handleSelectChat`, `handleSendMessage`, `handleLogout`
 
@@ -160,7 +162,7 @@ All HTTP requests set `Content-Type: application/json` and `Authorization: Beare
 
 | Function | HTTP Method | Endpoint | Request Body | Purpose |
 |---|---|---|---|---|
-| `sendChatMessage({ user_uuid, message, model, chat_id, externalSignal })` | `POST` | `/chat` | `{ user_uuid, model, message, chat_id? }` | Sends a prompt to the backend and receives the LLM reply. |
+| `sendChatMessage({ user_uuid, message, model, chat_id, integrations, externalSignal })` | `POST` | `/chat` | `{ user_uuid, model, message, integrations: string[], chat_id? }` | Sends a prompt and selected integrations to the backend and receives the LLM reply. `useAppState` sends `['hacker_news']` when enabled and `[]` when disabled. |
 | `getAvailableModels(externalSignal)` | `GET` | `/models` | None | Retrieves active configured models from the backend. |
 
 ---
