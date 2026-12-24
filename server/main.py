@@ -2,13 +2,14 @@ from fastapi import FastAPI, HTTPException, Depends
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 
+from pydantic import BaseModel, Field
 from utils.logger import get_logger
-
 from LLM.groq_connection import get_available_models
+
 from auth.signup import signup
 from auth.login import login
+
 from chat.chat_service import chat_service
 from chat_Management.chat_history import chat_history
 from chat_Management.get_all_chats import get_all_chats
@@ -19,12 +20,12 @@ from APIAuth.verify_jwt import verify_jwt
 from APIAuth.token_database import store_active_token
 
 logger = get_logger(__name__)
+
 app = FastAPI()
 
 @app.on_event("startup")
 def application_startup():
     logger.info("Monarch AI Bot application started")
-
 # CORS Configuration
 app.add_middleware(
     CORSMiddleware,
@@ -49,12 +50,12 @@ class ChatRequest(BaseModel):
     model: str
     message: str
     chat_id: str | None = None
+    integrations: list[str] = Field(default_factory=list)
 class ChatHistoryRequest(BaseModel):
     user_uuid: str
     chat_id: str
 class AllChatsRequest(BaseModel):
     user_uuid: str
-
 
 # Health Check API
 @app.get("/health")
@@ -84,7 +85,6 @@ def require_basic_auth(
         )
     logger.debug("Basic authentication successful")
     return True
-
 
 # JWT Verification Dependency
 def require_jwt(
@@ -124,7 +124,6 @@ def create_access_token(
     logger.info("Access token generated and stored successfully")
     return response
 
-
 # Available Models API
 @app.get("/models", dependencies=[Depends(require_jwt)])
 def available_models():
@@ -139,7 +138,6 @@ def available_models():
     logger.info("Available models retrieved successfully")
     return response
 
-
 # Signup API
 @app.post("/signup", dependencies=[Depends(require_jwt)])
 def user_signup(request: SignupRequest):
@@ -153,7 +151,6 @@ def user_signup(request: SignupRequest):
         )
     logger.info("Signup completed successfully")
     return response
-
 
 # Login API
 @app.post("/login", dependencies=[Depends(require_jwt)])
@@ -176,16 +173,18 @@ def user_login(request: LoginRequest):
 @app.post("/chat", dependencies=[Depends(require_jwt)])
 def user_chat(request: ChatRequest):
     logger.info(
-        "Chat request received | user_uuid=%s | chat_id=%s | model=%s",
+        "Chat request received | user_uuid=%s | chat_id=%s | model=%s | integrations=%s",
         request.user_uuid,
         request.chat_id,
-        request.model
+        request.model,
+        request.integrations
     )
     response = chat_service(
         user_uuid=request.user_uuid,
         model=request.model,
         message=request.message,
-        chat_id=request.chat_id
+        chat_id=request.chat_id,
+        integrations=request.integrations
     )
     if not response["success"]:
         logger.error(
@@ -203,7 +202,6 @@ def user_chat(request: ChatRequest):
         request.chat_id
     )
     return response
-
 
 # Chat History API
 @app.post("/chat/history", dependencies=[Depends(require_jwt)])
