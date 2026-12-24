@@ -66,6 +66,9 @@ function useAppState() {
     const [modelsLoading, setModelsLoading] = useState(false);
     const [modelsError, setModelsError] = useState("");
 
+    // BLOCK 8A: INTEGRATION STATE
+    const [hackerNewsEnabled, setHackerNewsEnabled] = useState(false);
+
     // BLOCK 9: PERSIST APPLICATION SESSION
     useEffect(() => {
         if (!user) {
@@ -150,6 +153,7 @@ function useAppState() {
         setChatsLoading(false);
         setHistoryLoading(false);
         setSending(false);
+        setHackerNewsEnabled(false);
     };
 
     // BLOCK 12: AUTHENTICATION SUCCESS
@@ -164,6 +168,7 @@ function useAppState() {
         setChatsLoading(false);
         setHistoryLoading(false);
         setSending(false);
+        setHackerNewsEnabled(false);
     };
  
     // BLOCK 13: RESTORE / FETCH CONVERSATIONS
@@ -304,7 +309,8 @@ function useAppState() {
                 user_uuid: currentUser.user_uuid,
                 chat_id: currentChatId,
                 model: currentModel,
-                message
+                message,
+                integrations: hackerNewsEnabled ? ["hacker_news"] : []
             });
 
             // BLOCK 18: NORMALIZE API RESPONSE
@@ -391,6 +397,7 @@ function useAppState() {
         setChatsLoading(false);
         setHistoryLoading(false);
         setSending(false);
+        setHackerNewsEnabled(false);
 
         // Reset model selection.
         setSelectedModel(DEFAULT_MODEL);
@@ -428,6 +435,8 @@ function useAppState() {
         setSelectedModel,
         modelsLoading,
         modelsError,
+        hackerNewsEnabled,
+        setHackerNewsEnabled,
         selectedChatTitle,
         handleAuthenticated,
         handleNewChat,

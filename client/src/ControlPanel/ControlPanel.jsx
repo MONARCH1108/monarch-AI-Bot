@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Layout, Button, Tooltip } from "antd";
+import { Layout, Button, Tooltip, Switch } from "antd";
 import {
     MenuFoldOutlined,
     MenuUnfoldOutlined,
@@ -56,7 +56,12 @@ function getAccountExpiry(user) {
     );
 }
 
-function ControlPanel({ user = null, onLogout }) {
+function ControlPanel({
+    user = null,
+    onLogout,
+    hackerNewsEnabled = false,
+    onHackerNewsChange
+}) {
     const [collapsed, setCollapsed] = useState(false);
 
     // BLOCK 3: ACCOUNT DETAILS
@@ -135,34 +140,65 @@ function ControlPanel({ user = null, onLogout }) {
 
                         {/* BLOCK 3: SETTINGS CONTENT */}
                         <div className="control-panel-content">
+                            <section className="control-panel-integrations">
+                                <div className="control-panel-section-heading">
+                                    <SettingOutlined />
+                                    <span>Integrations</span>
+                                </div>
 
-                            {/* PROFILE DETAILS HEADING */}
-                            <div className="control-panel-section-heading">
-                                <SettingOutlined />
-                                <span>Profile Details</span>
-                            </div>
-
-                            {/* PROFILE DETAILS */}
-                            <div className="profile-details">
-                                {profileDetails.map((item) => (
-                                    <div
-                                        className="profile-detail-item"
-                                        key={item.label}
-                                    >
-                                        <div className="profile-detail-label">
-                                            <span className="profile-detail-icon">
-                                                {item.icon}
-                                            </span>
-
-                                            <span>{item.label}</span>
+                                <div className="integration-card">
+                                    <div className="integration-card-copy">
+                                        <div className="integration-card-title">
+                                            Hacker News
                                         </div>
-
-                                        <div className="profile-detail-value">
-                                            {item.value}
-                                        </div>
+                                        <p className="integration-card-description">
+                                            Search stories and retrieve comments from Hacker News.
+                                        </p>
+                                        <span
+                                            className="integration-status"
+                                            aria-live="polite"
+                                        >
+                                            {hackerNewsEnabled ? "Enabled" : "Disabled"}
+                                        </span>
                                     </div>
-                                ))}
-                            </div>
+                                    <Switch
+                                        className="integration-switch"
+                                        aria-label="Enable Hacker News integration"
+                                        checked={hackerNewsEnabled}
+                                        onChange={onHackerNewsChange}
+                                    />
+                                </div>
+                            </section>
+
+                            <section className="control-panel-profile">
+                                {/* PROFILE DETAILS HEADING */}
+                                <div className="control-panel-section-heading">
+                                    <SettingOutlined />
+                                    <span>Profile Details</span>
+                                </div>
+
+                                {/* PROFILE DETAILS */}
+                                <div className="profile-details">
+                                    {profileDetails.map((item) => (
+                                        <div
+                                            className="profile-detail-item"
+                                            key={item.label}
+                                        >
+                                            <div className="profile-detail-label">
+                                                <span className="profile-detail-icon">
+                                                    {item.icon}
+                                                </span>
+
+                                                <span>{item.label}</span>
+                                            </div>
+
+                                            <div className="profile-detail-value">
+                                                {item.value}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </section>
 
                         </div>
 

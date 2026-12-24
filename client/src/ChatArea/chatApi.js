@@ -11,6 +11,7 @@ export async function sendChatMessage({
     message,
     model,
     chat_id = null,
+    integrations = [],
     externalSignal
 }) {
 
@@ -55,7 +56,14 @@ export async function sendChatMessage({
     const payload = {
         user_uuid: cleanUUID,
         model: cleanModel,
-        message: cleanMessage
+        message: cleanMessage,
+        integrations: Array.isArray(integrations)
+            ? integrations.filter(
+                (integration) =>
+                    typeof integration === "string" &&
+                    integration.trim().length > 0
+            )
+            : []
     };
     if (cleanChatID) {
         payload.chat_id = cleanChatID;

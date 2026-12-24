@@ -30,6 +30,8 @@ function App() {
         setSelectedModel,
         modelsLoading,
         modelsError,
+        hackerNewsEnabled,
+        setHackerNewsEnabled,
         selectedChatTitle,
 
         // AUTHENTICATION HANDLERS
@@ -90,6 +92,8 @@ function App() {
                 <ControlPanel
                     user={user}
                     onLogout={handleLogout}
+                    hackerNewsEnabled={hackerNewsEnabled}
+                    onHackerNewsChange={setHackerNewsEnabled}
                 />
 
             </Layout>
