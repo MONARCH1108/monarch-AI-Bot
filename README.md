@@ -2,6 +2,11 @@
 
 **A full-stack, production-grade AI chatbot platform featuring a React & Vite web client and a FastAPI & Groq backend deployed on Render with PostgreSQL.**
 
+## Planned Market Data Integration
+
+[Equibles](https://equibles.com): stock market data API
+
+As part of the broader Monarch AI ecosystem, Equibles is planned as a market-data provider for **Smart_IB_Assist**, a related project focused on AI-assisted investment research and analysis. This listing acknowledges the planned integration and does not imply that Equibles API functionality is already implemented in Monarch AI Bot.
 ---
 
 ## 1. Project Title
