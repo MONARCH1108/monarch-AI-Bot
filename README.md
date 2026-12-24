@@ -6,7 +6,7 @@
 
 [Equibles](https://equibles.com): stock market data API
 
-As part of the broader Monarch AI ecosystem, Equibles is planned as a market-data provider for **Monarch AI Bot**, a related project focused on AI-assisted investment research and analysis. This listing acknowledges the planned integration for this project as we proceed furture with integration
+As part of the broader Monarch AI ecosystem, Equibles is planned as a market-data provider for **Monarch AI Bot**, a related project focused on AI-assisted investment research and analysis.
 
 ---
 
@@ -63,6 +63,7 @@ To provide a lightweight, privacy-focused, and seamlessly deployable AI assistan
 - **Configured Model Catalog**: Fetches active models from Groq API and filters/orders them using the `GROQ_CHAT_MODELS` environment variable (with `server/test_groq_models.py` to test candidate model IDs).
 - **Relational Data Persistence**: Stores users, conversations, messages, and active tokens in Neon PostgreSQL via direct parameterized SQL with `psycopg 3`.
 - **Long-Term Conversation Memory**: MemPalace stores completed exchanges in user-scoped memory wings using pgvector. Relevant memories are retrieved for each chat and supplied to Groq; Cloudflare Workers AI provides 768-dimensional embeddings. Memory failures are logged without failing the chat request.
+- **Optional Hacker News Tools**: Chat requests can opt into Hacker News story search and paginated comment retrieval. Groq selects from the server's LangChain tools, which use the Algolia Search API for stories and Firebase API for comments. The integration is enabled per request and is off by default.
 - **Docker & Cloud Ready**: Production-ready `Dockerfile` using lightweight `python:3.14-slim` and `uv` package manager.
 
 ### Frontend Capabilities
@@ -71,6 +72,13 @@ To provide a lightweight, privacy-focused, and seamlessly deployable AI assistan
 - **Centralized Application State**: Custom `useAppState` hook managing user sessions, chat history, thread lists, and model catalogs.
 - **Rich Message Display**: Renders responses using `react-markdown`, `remark-gfm`, and `rehype-highlight` with code blocks styled in GitHub Dark.
 - **Collapsible Control Panels**: Expandable navigation sidebar for conversations and profile control panel showing calculated account expiration time in IST.
+- **Hacker News Toggle**: The profile control panel can enable Hacker News tools for subsequent chat requests. The client sends `integrations: ["hacker_news"]` when enabled and an empty list otherwise.
+
+### Hacker News Integration
+
+The integration is part of the existing `POST /chat` flow; it does not add a separate endpoint. When enabled, the backend gives Groq three tools: search stories, fetch a page of comments, and fetch a later comment page. Story search uses the Hacker News Algolia API; comment retrieval uses the Hacker News Firebase API. The toggle defaults to off and resets on logout or session transitions.
+
+Set `HACKER_NEWS_SEARCH_API_URL` in `server/.env` for story search. `HACKER_NEWS_API_URL` is also documented for the standalone connector helper.
 
 ---
 
@@ -129,6 +137,8 @@ flowchart TB
     subgraph External["External Cloud Services"]
         NeonDB[("Neon PostgreSQL")]
         GroqAPI["Groq Cloud LLM API"]
+        HNAlgolia["Hacker News Algolia Search API"]
+        HNFirebase["Hacker News Firebase API"]
     end
 
     Browser -->|"1. Public Health Check"| FastAPI
@@ -139,6 +149,8 @@ flowchart TB
     FastAPI -->|"User Signup and Login - 24 Hour Session"| NeonDB
     FastAPI -->|"Store and Fetch Conversations and Messages"| NeonDB
     FastAPI -->|"Model Discovery and Chat Completions"| GroqAPI
+    FastAPI -->|"Optional story search"| HNAlgolia
+    FastAPI -->|"Optional comment retrieval"| HNFirebase
 
 ```
 
@@ -242,6 +254,8 @@ Create a `.env` file in the `server/` directory:
 | `DATABASE_URL` | Yes | PostgreSQL connection URI (Neon connection string with SSL) |
 | `GROQ_API_KEY` | Yes | Groq API Key for LLM chat inference |
 | `GROQ_CHAT_MODELS` | Yes | Comma-separated list of Groq model IDs exposed by `GET /models` |
+| `HACKER_NEWS_SEARCH_API_URL` | Required for Hacker News story search | Algolia Hacker News search API URL used when enabled |
+| `HACKER_NEWS_API_URL` | Optional helper setting | URL used by the standalone Hacker News connector helper |
 | `API_AUTH_USERNAME` | Yes | Username for HTTP Basic Auth token generation |
 | `API_AUTH_PASSWORD` | Yes | Password for HTTP Basic Auth token generation |
 | `JWT_SECRET` | Yes | Secret key (minimum 32 bytes) for signing and verifying JWTs |
@@ -350,6 +364,8 @@ The backend is configured for deployment on **Render** as a Docker Web Service:
 | `POST` | `/chat/history` | Bearer JWT | Retrieve full chronological message history for a conversation |
 | `POST` | `/chats` | Bearer JWT | List all conversation threads for a user |
 
+`POST /chat` accepts an optional `integrations` string array. The supported identifier is `hacker_news`; omit it or send `[]` for the standard chat path. Example request field: `"integrations": ["hacker_news"]`.
+
 ---
 
 ## 15. Database Setup
@@ -399,12 +415,12 @@ CREATE TABLE IF NOT EXISTS messages (
 For exhaustive technical flows, complete inventories, and sequence diagrams:
 
 ### Server Documentation
-- **[server/PROJECT_STRUCTURE.md](server/PROJECT_STRUCTURE.md)**: Server file tree, function-level breakdown, database schema, and endpoint listings.
-- **[server/PROJECT_FLOWS.md](server/PROJECT_FLOWS.md)**: Server execution traces, authentication layers, sequence diagrams, and error handling architecture.
+- **[server/PROJECT_STRUCTURE.md](Documents/server/PROJECT_STRUCTURE.md)**: Server file tree, function-level breakdown, database schema, and endpoint listings.
+- **[server/PROJECT_FLOWS.md](Documents/server/PROJECT_FLOWS.md)**: Server execution traces, authentication layers, sequence diagrams, and error handling architecture.
 
 ### Client Documentation
-- **[client/PROJECT_STRUCTURE.md](client/PROJECT_STRUCTURE.md)**: Client file tree, component breakdown, React hooks, API services, and dependencies.
-- **[client/PROJECT_FLOWS.md](client/PROJECT_FLOWS.md)**: Client execution traces, authentication flows, session persistence, message sending, and UI states.
+- **[client/PROJECT_STRUCTURE.md](Documents/client/PROJECT_STRUCTURE.md)**: Client file tree, component breakdown, React hooks, API services, and dependencies.
+- **[client/PROJECT_FLOWS.md](Documents/client/PROJECT_FLOWS.md)**: Client execution traces, authentication flows, session persistence, message sending, and UI states.
 
 ---
 
