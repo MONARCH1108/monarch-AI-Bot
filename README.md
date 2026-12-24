@@ -6,7 +6,8 @@
 
 [Equibles](https://equibles.com): stock market data API
 
-As part of the broader Monarch AI ecosystem, Equibles is planned as a market-data provider for **Smart_IB_Assist**, a related project focused on AI-assisted investment research and analysis. This listing acknowledges the planned integration and does not imply that Equibles API functionality is already implemented in Monarch AI Bot.
+As part of the broader Monarch AI ecosystem, Equibles is planned as a market-data provider for **Monarch AI Bot**, a related project focused on AI-assisted investment research and analysis. This listing acknowledges the planned integration for this project as we proceed furture with integration
+
 ---
 
 ## 1. Project Title
