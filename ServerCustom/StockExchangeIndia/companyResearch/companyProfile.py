@@ -106,4 +106,5 @@ async def main():
     filtered_profile = filter_company_profile(raw_profile)
     print(json.dumps(filtered_profile, indent=4, ensure_ascii=False))
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
